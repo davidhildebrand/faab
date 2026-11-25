@@ -231,7 +231,7 @@ CONF_RANK = {"annotated": 0, "high": 1, "medium": 2, "low": 3}
 COLOR = {"annotated": "#0072B2", "high": "#56B4E9", "medium": "#E69F00", "low": "#CC79A7"}  # Okabe-Ito, as the LMCs tab
 STATUS_RANK = {"checked": 0, "proofread": 1, "complete": 2, "adequate": 2, "review": 3, "to_review": 3, "in progress": 4,
                "needs_extending": 5, "incomplete": 5, "missing soma": 6, "stopped": 7}
-SHEET_TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "LMCs")
+SHEET_TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs")  # Mi1s_L: renamed 2026-11-25
 TAB = "T4T5s"
 
 

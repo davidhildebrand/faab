@@ -73,7 +73,7 @@ from faab.config import fig
 HL = "FFFFF9C4"
 STATUSES = ("checked", "proofread", "adequate", "review", "in progress", "stopped", "candidate")
 SPELL = {"stoppped": "stopped"}
-TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "LMCs",  # LMCs: 2026-11-07, proofreaders work there
+TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe)
         "T4T5s")  # 2026-11-12, scripts/sheets/t4t5_tab.py
 
 

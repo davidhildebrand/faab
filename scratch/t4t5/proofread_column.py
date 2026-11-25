@@ -10,10 +10,10 @@ PR-to-T4/T5 axis").
           Writes figures/t4t5/<stamp>_proofread_cells.tsv.
   column  the PRg1toT4T5 cells (PR+1, PR+2, PR+3, T4T5-1, T4T5-2) and the T4T5s tab cells with status adequate /
           proofread, each scored by its synapses (inputs at their post site, outputs at their pre site) inside the
-          right LA / ME / LO / LOP: perpendicular distance from that neuropil's PR group 1 home-column line, built
-          exactly as in scripts/partners/t4t5_sort.py (ME: median PR+1 -> PR+2 synapse to the median PR+3 input
-          synapse in ME; LO: median PR+3 input in LO along the lobula thickness; LOP: median PR+3 output in LOP along
-          the lobula plate thickness; LA: median PR group 1 -> PR+1 synapse along the lamina thickness). A cell is
+          right LA / ME / LO / LOP: perpendicular distance from that neuropil's PR group 1 home-column line, the
+          lines the sheet update's t4t5_sort saves (faab.partners.home_column, --lines or the newest; since
+          2026-11-25 with the LA / LO / LOP directions from their layers - the 11-24 list used the old mesh rule,
+          whose lobula line ran along the T5 layer). A cell is
           WITHIN when the median distance of its optic-lobe synapses is <= RADIUS um (half of them inside the
           cylinder). Writes figures/t4t5/<stamp>_column<R>_proofread.tsv, <stamp>_column<R>_ids.txt and an ng spec.
 Read-only toward CAVE (is_latest_roots, throttled get_latest_roots, snapshot catch-up).
@@ -34,6 +34,7 @@ from faab import ol_meshes, synsnap
 from faab.clients.cave import client as cave_client, throttle
 from faab.config import DATA, TMP, fig
 from faab.partners import annotation as ANN
+from faab.partners import home_column as HC
 from faab.partners.sheet import cell_text as s, utc_stamp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -225,17 +226,11 @@ def cmd_column(a):
         print(f"  {len(df)} synapses ({time.time() - t0:.0f} s)", flush=True)
         return df
 
-    print("home-column lines (as t4t5_sort):", flush=True)
-    h1, h2, h3 = piece(hop_sets["PR+1"]), piece(hop_sets["PR+2"]), piece(hop_sets["PR+3"])
-    ch_la, ch_me, tin, tout = syn(g1, h1), syn(h1, h2), syn(None, h3), syn(h3, None, side="pre")
+    # the lines the sheet update's t4t5_sort saved (faab.partners.home_column; since 2026-11-25 the LA / LO / LOP
+    # directions come from their layers - the old mesh rule ran along the lobula's T5 layer)
     X = ["x", "y", "z"]
-    med = lambda df, L: df[df.np == L][X].median().to_numpy() if int((df.np == L).sum()) >= 10 else None  # noqa: E731
-    fc = {L: TS.faces(L) for L in LABELS}
-    lines = {}
-    D, P = med(ch_me, "ME_R"), med(tin, "ME_R")
-    lines["ME_R"] = (D, (P - D) / np.linalg.norm(P - D))
-    for L, anchor in (("LO_R", med(tin, "LO_R")), ("LOP_R", med(tout, "LOP_R")), ("LA_R", med(ch_la, "LA_R"))):
-        lines[L] = (anchor, TS.thickness_dir(fc[L][0], fc[L][1], anchor))
+    lines, _, meta = HC.load(a.lines)
+    print(f"home-column lines {meta['path']} (directions: {meta.get('directions', 'mesh rule (old file)')}):", flush=True)
     for L, (o, n) in lines.items():
         print(f"  {L}: through {np.round(o, 1).tolist()} um, direction {np.round(n, 2).tolist()}", flush=True)
 
@@ -316,6 +311,7 @@ def main():
     p = sub.add_parser("column")
     p.add_argument("cells")
     p.add_argument("--radius", type=float, default=25.0)
+    p.add_argument("--lines", help="home-column lines JSON (default: the newest figures/t4t5/*_t4t5_home_column_lines.json)")
     a = ap.parse_args()
     {"cells": cmd_cells, "column": cmd_column}[a.cmd](a)
 
