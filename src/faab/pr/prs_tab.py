@@ -237,14 +237,18 @@ def date_cols(b):
 
 
 def convert_text_dates(ws):
-    """text dates in the date columns (header ending in 'date') -> real dates shown as yy-mm-dd, cell style otherwise
-    kept; returns (cells converted, [cells holding text that is not a date, left alone])"""
+    """text dates in the date columns (header ending in 'date') -> real dates shown as yy-mm-dd, and real dates shown
+    another way (e.g. m/d/yy) -> shown as yy-mm-dd (David 2026-11-25: "All dates need to be reformatted to the same
+    format across all sheets"); cell style otherwise kept; returns (cells converted, [cells holding text that is not a
+    date, left alone])"""
     n, left = 0, []
     for b in blocks(ws):
         for c in date_cols(b):
             for r in b.rows:
                 x = ws.cell(r, c)
-                if isinstance(x.value, str) and x.value.strip():
+                if isinstance(x.value, (datetime.datetime, datetime.date)) and x.number_format != DATE_FMT:
+                    x.number_format, n = DATE_FMT, n + 1
+                elif isinstance(x.value, str) and x.value.strip():
                     d = as_date(x.value)
                     if d is None:
                         left.append(x.coordinate)
@@ -399,6 +403,8 @@ def lint(ws, tags=("regroup",)):
                 v = ws.cell(r, c).value
                 if isinstance(v, str) and v.strip():
                     add("date stored as text" if as_date(v) else "date column holds text", ws.cell(r, c).coordinate)
+                elif isinstance(v, (datetime.datetime, datetime.date)) and ws.cell(r, c).number_format != DATE_FMT:
+                    add("date not shown as yy-mm-dd", ws.cell(r, c).coordinate)
     for r in title_rows(ws):
         if any(ws.cell(r, c).value not in (None, "") and not ws.cell(r, c).font.b for c in range(1, ws.max_column + 1)):
             add("group line / header not bold", f"row {r}")

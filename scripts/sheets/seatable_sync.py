@@ -285,6 +285,13 @@ def main():
                     if new == "" and why.startswith("text in"):
                         notes_add.append(s(wb[tab].cell(r, cc).value))  # the proofreader's text, moved as is
                     B.put(tab, r, cc, new, why)
+                else:  # a real date shown another way (m/d/yy ...): the same yy-mm-dd everywhere (David 2026-11-25)
+                    x = wb[tab].cell(r, cc)
+                    if isinstance(x.value, datetime.datetime) and x.number_format != T.DATE_FMT:
+                        B.log.append(dict(tab=tab, row=r, column=name, old=x.number_format, new=T.DATE_FMT,
+                                          why="date shown as yy-mm-dd"))
+                        x.number_format = T.DATE_FMT
+                        B.touched.add(tab)
         # --- roots
         curr, at = v.get("root_id_curr", ""), mm.get("root_at_xyz", "")
         raw = wb[tab].cell(r, cols["root_id_curr"]).value if "root_id_curr" in cols else None
