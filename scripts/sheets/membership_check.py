@@ -23,7 +23,8 @@ What happens (David 2026-11-21):
     counts and 'updated' times follow;
   - a row whose cell no longer passes: WORKED ON (a status other than blank / NEW / NEW-DUP, or a proofreader) -> moved
     down in its block, below every row that passes, with the note '<date>: now below block criteria (nsyn=<n>)' (added
-    once; its nsyn kept current; cleared when the cell passes again); UNTRACKED -> removed;
+    once; its nsyn kept current, 0 rather than blank when no contact is left - David 2026-11-29; cleared when the cell
+    passes again); UNTRACKED -> removed;
   - a cell that now passes and has no row: added as NEW in its block by nsyn (tracking carried from the other tabs,
     a point on the cell - never a synapse - from its L2 skeleton, cable / neuropils); new T4T5-2 cells that are very
     large (>= 1.5 mm of cable or >= 15% outside the right optic lobe) go to the LOW PRIORITY block, new PR+2 cells that
@@ -440,14 +441,14 @@ def apply(A, out_path):
                 if h == "T4T5-1":
                     ids, ns, tot = lists_t4t5(cc, A["targets"], in_n)
                     setv(r, "T4T5_root_id", ", ".join(ids))
-                    setv(r, "nsyn", ", ".join(map(str, ns)))
+                    setv(r, "nsyn", ", ".join(map(str, ns)) or 0)  # no contact left: 0, not blank (David 2026-11-29)
                     setv(r, "nsyn_out", tot)
                     setv(r, "T4T5_reached", len([v for v in ns if v >= THR]))
                 elif h == "T4T5-2":
                     ids, ns, tot = lists_t4t5_2(cc, A, in_n)
                     reach = sorted({t for s_ in ids for t in A["targets"] if in_n[t].get(s_, 0) >= THR})
                     setv(r, "T4T5-1_root_id", ", ".join(ids))
-                    setv(r, "nsyn", ", ".join(map(str, ns)))
+                    setv(r, "nsyn", ", ".join(map(str, ns)) or 0)  # no contact left: 0, not blank (David 2026-11-29)
                     setv(r, "nsyn_out", tot)
                     setv(r, "T4T5_root_id", ", ".join(reach))
                     setv(r, "T4T5_reached", len(reach))
