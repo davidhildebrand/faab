@@ -377,6 +377,8 @@ def main():
                 B.fill(e["tab"], x["row"], x["cols"].values(), e["value"], "hand edit")
                 continue
             val = e["value"]
+            if "date" in e["column"].lower() and T.as_date(val):  # a date column gets a real date, shown yy-mm-dd
+                val = T.as_date(val)
             if e.get("append"):
                 old = s(wb[e["tab"]].cell(x["row"], x["cols"][e["column"]]).value)
                 if val in old:
