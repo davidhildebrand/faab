@@ -455,8 +455,16 @@ def main():
         def seatable_status(x):
             """the row's SeaTable status ('' when its cell is not in SeaTable or has none): it wins for the cell"""
             mm = M.get((x["tab"], x["row"]), {})
+            if not mm.get("via"):
+                return ""
+            # only when the match was made on the cell the row names now: a hand edit after the match (2026-11-29:
+            # root_id_curr 648518347584134065 typed on the wrong row, set back to 648518347755736098) leaves the old
+            # match's status behind, which would spread to every row of the cell
+            matched = mm.get("root_at_xyz", "") if mm.get("via") == "xyz" else mm.get("root_id_curr", "")
+            if cell_of(x) != matched:
+                return ""
             sts = [t for t in dict.fromkeys(v.strip() for v in mm.get("st_status", "").split(";")) if t]
-            return "; ".join(sts) if mm.get("via") else ""
+            return "; ".join(sts)
 
         reconcile(wb, B, rows, cell_of, sizes, yellow, recount=recount, latest_of=latest_of, recount_out=recount_out,
                   seatable_status=seatable_status)
