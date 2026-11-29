@@ -322,10 +322,16 @@ def worked_row(ws, b, r):
         get(ws, b, r, k) for k in ("proofreader", "pr_date", "checker", "chk_date"))
 
 
+MERGE_NOTE = re.compile(r"merge error|merged with glia|needs splitting", re.I)
+
+
 def dedupe_plan(ws):
     """one photoreceptor, one group: for every cell listed in several groups, which rows go. Rules, in order:
       1. groups worked on through their OWN rows (cells listed only there; a row the update filled from another
-         group's copy of the cell does not count) keep the cell; its rows in the other groups go;
+         group's copy of the cell does not count) keep the cell, when the cell's own row there is worked on too;
+         its rows in the other groups go. A cell whose rows carry a merge note is never moved by this rule
+         (2026-11-29: 648518347578134668, an unsplit root in groups 78 / 79 / 80, was dropped from 79 and 80 because
+         group 78 was worked on through ANOTHER cell's row while its own row there was still a candidate);
       2. a row noted 'SECOND BUNDLE; moved to group X' goes when the cell is in group X;
       3. a row in group A goes when the cell's row in group B is noted 'split from group A'.
     Returns (drops [(block, row, cell, why)], unresolved [(cell, groups)]): a cell the rules leave in more than one
@@ -339,8 +345,9 @@ def dedupe_plan(ws):
     for cell, places in sh.items():
         groups = {b.group for b, _ in places}
         why = {}
-        w = {g for g in groups if own_worked.get(g)}
-        if w and w != groups:
+        w = {g for g in groups if own_worked.get(g) and any(worked_row(ws, b, r) for b, r in places if b.group == g)}
+        merged = any(MERGE_NOTE.search(get(ws, b, r, "notes")) for b, r in places)
+        if w and w != groups and not merged:
             why = {g: f"the cell belongs to worked-on group {', '.join(map(str, sorted(w)))}" for g in groups - w}
         else:
             for b, r in places:
