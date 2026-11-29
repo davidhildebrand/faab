@@ -107,7 +107,8 @@ def main():
     match = re.search(r"written (\S+_seatable_match\.tsv)", out).group(1)
     out = run("cell_consistency", [os.path.join(HERE, "cell_consistency.py"), book], stamp)
     sizes = re.search(r"written (\S+_cell_consistency\.tsv)", out).group(1)
-    args = [os.path.join(HERE, "seatable_sync.py"), book, "--match", match, "--reconcile", "--sizes", sizes, *export]
+    args = [os.path.join(HERE, "seatable_sync.py"), book, "--match", match, "--reconcile", "--sizes", sizes, *export,
+            "--baseline", a.book]  # tabs identical to the backup are not exported (David 2026-11-29)
     if a.edits:
         args += ["--edits", a.edits]
     run("seatable_sync", args, stamp)

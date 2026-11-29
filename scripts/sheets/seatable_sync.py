@@ -200,6 +200,8 @@ def main():
     ap.add_argument("--sizes")
     ap.add_argument("--no-stale-notes", action="store_true", help="skip faab.partners.stale_notes (no nucleus lookup)")
     ap.add_argument("--export", nargs="*", default=[], help="tabs exported even when this run did not change them")
+    ap.add_argument("--baseline", help="David's backup the update started from: a tab identical to it there is not "
+                                       "exported (David 2026-11-29: \"Don't export if unchanged\")")
     a = ap.parse_args()
     stamp = utc_stamp()
     match_path = a.match or sorted(glob.glob(fig("*_seatable_match.tsv")))[-1]
@@ -486,7 +488,11 @@ def main():
     ad.to_csv(fig(f"{stamp}_annotation_discrepancies.tsv"), sep="\t", index=False)
     print(f"annotations that differ from SeaTable (left as they are): {ad.kind.value_counts().to_dict()}; "
           f"listed in figures/{stamp}_annotation_discrepancies.tsv (row numbers before collapsing)")
+    base = openpyxl.load_workbook(a.baseline) if a.baseline else None
     for tab in [t for t in TABS if t in B.touched or t in a.export]:
+        if base is not None and tab in base.sheetnames and same_tab(wb[tab], base[tab]):
+            print(f"{tab}: same as {os.path.basename(a.baseline)} (values, highlights, date formats); not exported")
+            continue
         w2 = openpyxl.load_workbook(full)
         for other in list(w2.worksheets):
             if other.title != tab:
@@ -502,6 +508,40 @@ def main():
     print(f"\nchanges: {len(log)} cells; per tab and reason:")
     print(log.groupby(["tab", "why"]).size().to_string())
     print(f"full workbook {full}; log figures/{stamp}_seatable_sync_changes.tsv")
+
+
+STAMP_TXT = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?(?: UTC)?")
+DECIMAL = re.compile(r"\d+\.\d+")
+
+
+def same_text(x, y, tol=0.2, rel=0.03):
+    """cell texts that differ only by a timestamp ('(updated 2026-11-29 20:52 UTC)' in block titles) or by decimals within
+    tol or rel x the value (distances in columns, rebuilt from fresh synapses on every update) count as the same"""
+    if x == y:
+        return True
+    x, y = STAMP_TXT.sub("<t>", x), STAMP_TXT.sub("<t>", y)
+    if DECIMAL.sub("<d>", x) != DECIMAL.sub("<d>", y):
+        return False
+    return all(abs(float(p) - float(q)) <= max(tol, rel * max(abs(float(p)), abs(float(q))))
+               for p, q in zip(DECIMAL.findall(x), DECIMAL.findall(y)))
+
+
+def same_tab(a, b):
+    """two worksheets hold the same content: every cell's text (same_text), solid highlight colour, and (for dates)
+    number format"""
+    if (a.max_row, a.max_column) != (b.max_row, b.max_column):
+        return False
+    for ra, rb in zip(a.iter_rows(), b.iter_rows()):
+        for x, y in zip(ra, rb):
+            if not same_text(s(x.value), s(y.value)):
+                return False
+            fx = x.fill.fgColor.rgb if x.fill is not None and x.fill.fill_type == "solid" else None
+            fy = y.fill.fgColor.rgb if y.fill is not None and y.fill.fill_type == "solid" else None
+            if fx != fy:
+                return False
+            if isinstance(x.value, datetime.datetime) and x.number_format != y.number_format:
+                return False
+    return True
 
 
 def add_left(wb, B, L, link):

@@ -18,7 +18,7 @@ from faab.partners.sheet import cell_text as s
 if len(sys.argv) != 6:
     sys.exit(__doc__)
 NEW, SYNCED, LMCS, BEFORE, OUT = sys.argv[1:6]
-SKIP_COLS = {"link"}
+SKIP_COLS = set()  # 'link' compared too since 2026-11-29 (a reconcile-copied LMCs link went unreported)
 WORK = ("root_id_curr", "xyz", "status", "notes", "pr_date", "annotation", "putative_type", "confirmed_type",
         "confidence", "reason", "chk_date")
 

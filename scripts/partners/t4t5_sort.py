@@ -107,6 +107,7 @@ NOTE_PATH = (" Column A light blue = the cell is on a 3-connection path from a p
 TRACKED_OLD = "tracked_in lists those rows."
 TRACKED_NEW = "tracked_in names the cell's other tabs (no row numbers: rows move)."
 PRS_NEAR = 4.0  # columns: PR groups this close (median of their path PRs) are highlighted on the PRs tab
+PRS_BAND = 0.2  # columns either side of PRS_NEAR where a line keeps its current highlight (no flip-flop, 2026-11-29)
 PRS_TXT = "on photoreceptor paths to the {n_t} PRg1toT4T5 T4/T5 candidates: {n} PRs, {d} columns from PR group 1"
 PRS_RX = re.compile(r"^on photoreceptor paths to the \d+ PRg1toT4T5")
 
@@ -666,6 +667,7 @@ def main():
     near, marked = [], 0
     for g, row in pr_line.items():
         cB, cA = wp.cell(row, 2), wp.cell(row, 1)
+        has = cA.fill is not None and cA.fill.fill_type == "solid" and cA.fill.fgColor.rgb == PATH_FILL
         if g in pd_of:
             v = [x for x in pd_of[g] if not np.isnan(x)]
             dmed = float(np.median(v)) if v else np.nan
@@ -674,11 +676,12 @@ def main():
             cB.font = Font(name=cA.font.name, size=cA.font.size, bold=True)
             marked += 1
             is_near = bool(v) and dmed <= PRS_NEAR
+            if v and abs(dmed - PRS_NEAR) <= PRS_BAND:
+                is_near = has  # at the cutoff the line keeps its highlight (the line jitters ~0.1 column per update)
         else:
             if PRS_RX.match(s(cB.value)):
                 B.put("PRs", row, 2, "", "PR group no longer on photoreceptor paths")
             is_near = False
-        has = cA.fill is not None and cA.fill.fill_type == "solid" and cA.fill.fgColor.rgb == PATH_FILL
         if is_near and not has:
             cA.fill = PatternFill("solid", fgColor=PATH_FILL)
             B.log.append(dict(tab="PRs", row=row, column="group line", old="", new="light blue", why="PR group near"))
