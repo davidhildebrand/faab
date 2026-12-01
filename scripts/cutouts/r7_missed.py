@@ -11,7 +11,9 @@ Steps (CAVE read-only, >= 2 s between calls):
                          their L2 chunks (volume + position, cached in figures/l2_leaves.pkl / l2_chunkdata.pkl) and
                          predicted output synapses (one live query); medulla only (mesh + 5 um margin); depth along
                          each R7 from its most distal medulla chunk. -> figures/cutouts/r7_missed/{cells,chunks,syn}.tsv
-  propose [--avoid=REG.tsv,...]   candidate boxes centered on R7 chunks in the terminal zone, R7 volume and predicted R7
+  propose [--avoid=REG.tsv,...] [--kinds=cold,typical | under]   ('under' 2026-11-30: 1-2 predicted R7 outputs where
+                         many are expected, so the box is surely in a synaptic part of the terminal)
+                         candidate boxes centered on R7 chunks in the terminal zone, R7 volume and predicted R7
                          outputs inside each; picks, live all-synapse counts, links, registry with a purpose column.
 """
 import datetime
@@ -174,11 +176,15 @@ def step_meshes(limit=None):
 SIZE = np.array([125, 125, 50])  # voxels, as all cutouts
 VOXU = np.asarray(VOX, float) / 1000.0  # um per voxel
 N_PER, MIN_SEP_UM, DEPTH_BIN, SEED, N_CAND = 2, 10.0, 4.0, 20261102, 400
-COLOR = {"cold": "#D55E00", "typical": "#FFFFFF"}  # vermillion / white; prediction checks magenta, existing light blue
+COLOR = {"cold": "#D55E00", "typical": "#FFFFFF", "under": "#E69F00"}  # vermillion / white / orange
 R7_COLOR = "#0072B2"
+UNDER_OBS = (1, 2)  # predicted R7 outputs in an 'under' box (David 2026-11-30: "some but fewer than expected, like 1-2")
 PURPOSE = {
     "cold": "R7 missed synapses (cold): much R7 terminal membrane but few predicted R7 synapses; annotate EVERY R7 "
             "presynaptic site to find synapses the prediction missed",
+    "under": "R7 missed synapses (under-predicted): 1-2 predicted R7 synapses (so the box is in a synaptic part of the "
+             "terminal) where the R7 membrane there predicts many more; annotate EVERY R7 presynaptic site to find "
+             "synapses the prediction missed",
     "typical": "R7 missed synapses (typical): centered on a random point of the R7 terminal membrane, ignoring the "
                "predictions; annotate EVERY R7 presynaptic site to estimate how many R7 synapses are missed overall",
 }
@@ -211,7 +217,7 @@ def boxes_um(c):
     return lo, lo + SIZE, lo * VOXU, (lo + SIZE) * VOXU
 
 
-def step_propose(avoid):
+def step_propose(avoid, kinds=("cold", "typical")):
     C = pd.read_csv(os.path.join(OUT, "cells.tsv"), sep="\t", dtype={"root": str})
     S = pd.read_csv(os.path.join(OUT, "syn.tsv"), sep="\t", dtype={"root": str})
     inv = pd.read_csv(fig("cutouts/cutout_inventory.tsv") if os.path.exists(fig("cutouts/cutout_inventory.tsv"))
@@ -266,17 +272,23 @@ def step_propose(avoid):
         cand = [score(cen[i]) for i in rng.choice(len(cen), N_CAND, replace=False, p=p)]
         e75 = np.percentile([b["exp"] for b in cand], 75)
         cold = sorted([b for b in cand if b["exp"] >= e75], key=lambda b: (b["obs"] / max(b["exp"], 1e-9), -b["exp"]))
-        for b in cold:
-            if sum(x["kind"] == "cold" for x in chosen) >= N_PER:
-                break
-            if ok(b, chosen):
-                b["kind"] = "cold"
-                chosen.append(b)
-                used_cells.add(b["main"])
-                taken.append((b["lo"], b["hi"]))
+        # under: the same top quarter, but 1-2 predicted R7 outputs in the box - a zero-prediction box can sit on a bare
+        # stretch of axon (2026-11-30: R7-cold-R-1 lies 4.5 um from its R7's tip, beyond all its predicted synapses)
+        under = [b for b in cold if UNDER_OBS[0] <= b["obs"] <= UNDER_OBS[1]]
+        for kind, pool_ in (("cold", cold), ("under", under)):
+            if kind not in kinds:
+                continue
+            for b in pool_:
+                if sum(x["kind"] == kind for x in chosen) >= N_PER:
+                    break
+                if ok(b, chosen):
+                    b = dict(b, kind=kind)
+                    chosen.append(b)
+                    used_cells.add(b["main"])
+                    taken.append((b["lo"], b["hi"]))
         # typical: successive area-weighted random points on the R7 membrane, the first that fit
         tries = 0
-        while sum(x["kind"] == "typical" for x in chosen) < N_PER and tries < 2000:
+        while "typical" in kinds and sum(x["kind"] == "typical" for x in chosen) < N_PER and tries < 2000:
             tries += 1
             b = score(cen[rng.choice(len(cen), p=p)])
             if ok(b, chosen):
@@ -287,9 +299,9 @@ def step_propose(avoid):
         for k, b in enumerate(chosen):
             b.update(side=side, label=C.set_index("root").label.get(b["main"], "R7"))
         rows += chosen
-        print(f"{side}: cold {[(round(b['area']), b['obs'], round(b['exp'], 1)) for b in chosen if b['kind'] == 'cold']}; "
-              f"typical {[(round(b['area']), b['obs'], round(b['exp'], 1)) for b in chosen if b['kind'] == 'typical']} "
-              f"(R7 membrane um2, predicted R7 outputs, expected)", flush=True)
+        print(f"{side}: " + "; ".join(f"{k} {[(round(b['area']), b['obs'], round(b['exp'], 1)) for b in chosen if b['kind'] == k]}"
+                                      for k in kinds) + f" (R7 membrane um2, predicted R7 outputs, expected; "
+              f"{len(under)} under-predicted candidates of {len(cold)} in the top quarter)", flush=True)
 
     # live: every synapse in each box, and the R7 outputs among them (read-only)
     client, t = cave_client(), throttle(0.0)
@@ -308,7 +320,7 @@ def step_propose(avoid):
         key = f"R7-{b['kind']}-{b['side']}"
         ids[key] = ids.get(key, 0) + 1
         b["box_id"] = f"{key}-{ids[key]}"
-        name = f"cutout {b['box_id']} ({'few predicted R7 synapses' if b['kind'] == 'cold' else 'random R7 point'})"
+        name = f"cutout {b['box_id']} ({ {'cold': 'few predicted R7 synapses', 'under': '1-2 predicted R7 synapses, many expected'}.get(b['kind'], 'random R7 point')})"
         spec = {"neurons": [{"name": f"R7s in the box ({len(b['cells'])})", "color": R7_COLOR, "ids": list(b["cells"])}],
                 "annotations": [{"name": name, "color": COLOR[b["kind"]], "width": 4, "boxes": [[b["lo"].tolist(), b["hi"].tolist()]]},
                                 {"name": "predicted R7 output synapses (hidden; compare after annotating)", "color": "#56B4E9",
@@ -344,4 +356,5 @@ if __name__ == "__main__":
     elif sys.argv[1] == "meshes":
         step_meshes(int(sys.argv[2]) if len(sys.argv) > 2 else None)
     elif sys.argv[1] == "propose":
-        step_propose([p for a in sys.argv[2:] if a.startswith("--avoid=") for p in a[8:].split(",")])
+        step_propose([p for a in sys.argv[2:] if a.startswith("--avoid=") for p in a[8:].split(",")],
+                     next((tuple(a[8:].split(",")) for a in sys.argv[2:] if a.startswith("--kinds=")), ("cold", "typical")))

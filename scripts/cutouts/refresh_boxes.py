@@ -32,8 +32,11 @@ from faab.partners.sheet import cell_text as s, scan_book, utc_stamp
 
 PRIORITY = [  # (box, why)
     ("R7-typical-R-2", "R7 misses, random R7 point, on a vetted R7 (LRS cartridge 7)"),
-    ("R7-cold-R-1", "R7 misses where the prediction is coldest"),
-    ("R7-cold-R-2", "R7 misses where the prediction is coldest (second box)"),
+    ("R7-under-R-1", "R7 misses: 1-2 predicted where many are expected (surely in the synaptic terminal)"),
+    ("R7-under-R-2", "R7 misses: 1-2 predicted where many are expected (second box)"),
+    ("R7-under-L-1", "R7 misses: 1-2 predicted where many are expected, left side, vetted R7 (group 103)"),
+    ("R7-cold-R-2", "R7 misses where the prediction is coldest (checked: inside its R7's synaptic zone)"),
+    ("R7-cold-R-1", "R7 misses where the prediction is coldest; may sit on the axon 4.5 um above its R7's synapses"),
     ("R7-typical-R-1", "R7 misses, random R7 point; check first: SeaTable calls this R7 (group 7) an R1-R6"),
     ("R1-R6-R-1", "lamina R1-R6 outputs, proofread groups 1, 2, 4, 5"),
     ("R8-R-1", "lamina R8 outputs"),
