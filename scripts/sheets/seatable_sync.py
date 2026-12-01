@@ -74,7 +74,48 @@ HL = "FFFFF9C4"
 STATUSES = ("checked", "proofread", "adequate", "review", "in progress", "stopped", "candidate")
 SPELL = {"stoppped": "stopped"}
 TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe)
-        "T4T5s")  # 2026-11-12, scripts/sheets/t4t5_tab.py
+        "T4T5s",  # 2026-11-12, scripts/sheets/t4t5_tab.py
+        "SynCutouts")  # 2026-12-01 scripts/sheets/cutouts_tab.py (David named the tab); only trimmed / dates fixed here
+CUTOUTS_TAB = "SynCutouts"
+EDGE_WS = re.compile(r"^[\s ]+|[\s ]+$")
+
+
+def tidy_text(wb, B):
+    """every update (David 2026-12-01: "trim whitespace. Also, make sure the date formats are all the same across the
+    date columns"): leading / trailing whitespace (incl. non-breaking spaces) goes from every text cell of the tracking
+    tabs; inner spaces stay (block titles use double spaces as separators). The cutouts tab has no tracking header, so
+    its 'date' column is handled here: text dates -> dates, every date shown yy-mm-dd (the tracking tabs' date columns
+    get that in the date step below). Returns (cells trimmed, cutouts dates fixed)."""
+    n_trim = n_dates = 0
+    for tab in [t for t in TABS if t in wb.sheetnames]:
+        ws = wb[tab]
+        for row in ws.iter_rows():
+            for c in row:
+                if isinstance(c.value, str) and EDGE_WS.search(c.value):
+                    # written directly: B.put compares cell_text, which strips, so it would see no change
+                    col = (c.column_letter if tab == CUTOUTS_TAB
+                           else s(ws.cell(B.header_row(tab, c.row), c.column).value) or c.column_letter)
+                    B.log.append(dict(tab=tab, row=c.row, column=col, old=c.value, new=EDGE_WS.sub("", c.value),
+                                      why="trimmed whitespace"))
+                    c.value = EDGE_WS.sub("", c.value) or None
+                    B.touched.add(tab)
+                    n_trim += 1
+    if CUTOUTS_TAB in wb.sheetnames:
+        ws = wb[CUTOUTS_TAB]
+        hdr = next((r for r in range(1, min(ws.max_row, 10) + 1)
+                    if "priority" in [s(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]), None)
+        dcols = [c for c in range(1, ws.max_column + 1) if hdr and "date" in s(ws.cell(hdr, c).value).lower()]
+        for r in range(hdr + 1 if hdr else 1, ws.max_row + 1):
+            for c in dcols:
+                x = ws.cell(r, c)
+                d = x.value if isinstance(x.value, datetime.datetime) else T.as_date(s(x.value)) if x.value else None
+                if d is not None and (x.value != d or x.number_format != T.DATE_FMT):
+                    x.value, x.number_format = d, T.DATE_FMT
+                    B.log.append(dict(tab=CUTOUTS_TAB, row=r, column=s(ws.cell(hdr, c).value), old="", new=f"{d:%y-%m-%d}",
+                                      why="date shown as yy-mm-dd"))
+                    B.touched.add(CUTOUTS_TAB)
+                    n_dates += 1
+    return n_trim, n_dates
 
 
 def initials(name):
@@ -209,6 +250,8 @@ def main():
     M = {(t, int(r)): x for t, r, x in zip(m.tab, m.row, m.to_dict("records"))}
     wb = openpyxl.load_workbook(a.book)
     B = Book(wb)
+    n_trim, n_cut_dates = tidy_text(wb, B)
+    print(f"whitespace trimmed in {n_trim} cells; {CUTOUTS_TAB} dates set to yy-mm-dd: {n_cut_dates}")
     rows = [x for x in scan_book(wb) if x["tab"] in TABS]
     ann_diffs = []  # annotations that differ from SeaTable's label: listed, never overwritten (David 2026-11-20)
 
@@ -533,6 +576,9 @@ def same_tab(a, b):
         return False
     for ra, rb in zip(a.iter_rows(), b.iter_rows()):
         for x, y in zip(ra, rb):
+            if isinstance(x.value, str) and isinstance(y.value, str) and x.value != y.value \
+                    and x.value.strip() == y.value.strip():
+                return False  # whitespace was trimmed (cell_text strips, so same_text cannot see it)
             if not same_text(s(x.value), s(y.value)):
                 return False
             fx = x.fill.fgColor.rgb if x.fill is not None and x.fill.fill_type == "solid" else None
