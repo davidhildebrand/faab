@@ -24,12 +24,12 @@ def purpose(x):
 R = pd.concat([pd.read_csv(p, sep="\t", dtype=str) for p in sys.argv[1:]], ignore_index=True).fillna("")
 R["purpose"] = R.apply(purpose, axis=1)
 R["kind"] = R.category.map(lambda c: "R7 missed, cold" if "cold" in c else "R7 missed, typical" if "typical" in c
-                           else "prediction check")
+                           else "R7 missed, under-predicted" if c.endswith(", under") else "prediction check")
 R["target_synapses"] = R.n_target_synapses.where(R.n_target_synapses != "", R.get("predicted_r7_outputs", ""))
 cols = ["box_id", "kind", "purpose", "category", "side", "neuropil", "center_xyz", "lo_xyz", "hi_xyz", "size_voxels",
         "target_synapses", "n_all_synapses", "target_cells", "link"]
 extra = [c for c in ("r7_membrane_um2", "r7_depth_um", "expected_r7_outputs") if c in R]
-order = {"prediction check": 0, "R7 missed, cold": 1, "R7 missed, typical": 2}
+order = {"prediction check": 0, "R7 missed, cold": 1, "R7 missed, under-predicted": 2, "R7 missed, typical": 3}
 R = R.sort_values(["kind", "box_id"], key=lambda s: s.map(order) if s.name == "kind" else s)
 stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dd%H%M%StUTC")
 out = fig(f"cutouts/{stamp}_cutouts_all.tsv")

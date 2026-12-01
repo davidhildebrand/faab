@@ -64,7 +64,8 @@ PRIORITY = [  # (box, why)
     ("R7-typical-L-2", "R7 misses on an unproofread left R7: proofread the R7 first"),
 ]
 OKABE = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#FFFFFF"]
-BOX_COLOR = {"prediction check": "#F0E442", "R7 missed, cold": "#D55E00", "R7 missed, typical": "#FFFFFF"}
+BOX_COLOR = {"prediction check": "#F0E442", "R7 missed, cold": "#D55E00", "R7 missed, typical": "#FFFFFF",
+             "R7 missed, under-predicted": "#E69F00"}
 PR_LABEL = re.compile(r"\b(R1-6|R1-R6|R1/R6|R2/R5|R3/R4|R7|R8|R7-8|R7/R8)\b")
 LMC_LABEL = re.compile(r"\b(LMC|L[1-5])\b")
 T45_LABEL = re.compile(r"\b(T4[a-d]?|T5[a-d]?)\b")
