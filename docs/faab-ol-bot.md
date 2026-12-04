@@ -166,10 +166,21 @@ token in the config file.
 
 ---
 
-## Part 3: let the bot read the live sheet (15 minutes)
+## Part 3: let the bot read the live sheet (1 or 15 minutes)
 
-The bot reads the sheet through a Google "service account": a robot Google identity that you share the sheet with as
-a **Viewer**, so it can read but never edit.
+**If the sheet is shared as "Anyone with the link: Viewer"** (the sheet's **Share** dialog, **General access**), the
+bot needs only the sheet's id: it downloads the sheet the way a browser does, with no Google login, and it cannot
+edit it. Copy the id from the sheet's URL, the part between `/d/` and `/edit` (the whole URL works too), and add a
+line to `~/.config/faab-ol-bot/env`:
+
+```text
+FAAB_SHEET_ID=the-id-from-the-url
+```
+
+That's all; skip the rest of Part 3. If the sharing is ever restricted, the check stops with a message saying so.
+
+**If the sheet is not shared by link**, the bot reads it through a Google "service account": a robot Google identity
+that you share the sheet with as a **Viewer**, so it can read but never edit.
 
 1. Open https://console.cloud.google.com and sign in with the Google account that owns or can share the sheet.
 2. Create a project: project menu at the top, **New Project**, name `faab-ol-bot`, **Create**, then select it.
@@ -280,10 +291,15 @@ The CAVE view-only key, saved under the name the code reads (`cave-secret.json`)
 scp ~/.cloudvolume/secrets/cave-secret-readonly.json USER@HOST:.cloudvolume/secrets/cave-secret.json
 ```
 
-The bot's config file and the Google key:
+The bot's config file (if you made it on the Mac; you can also write it on the Ubuntu machine directly), plus the
+Google key if you made one in Part 3 (a link-shared sheet needs none):
 
 ```bash
-scp ~/.config/faab-ol-bot/env ~/.config/faab-ol-bot/google-key.json USER@HOST:.config/faab-ol-bot/
+scp ~/.config/faab-ol-bot/env USER@HOST:.config/faab-ol-bot/
+```
+
+```bash
+scp ~/.config/faab-ol-bot/google-key.json USER@HOST:.config/faab-ol-bot/
 ```
 
 Optional, but it saves a slow first run: the Mac's cache of sheet-point lookups.
@@ -295,14 +311,16 @@ scp /Users/davidh/Data/Vibe/FAAB/tmp/sv_at_xyz.json USER@HOST:faab-ol-bot/tmp/
 **3. On the Ubuntu machine: lock the files and fix the key path.**
 
 ```bash
-chmod 600 ~/.cloudvolume/secrets/cave-secret.json ~/.config/faab-ol-bot/env ~/.config/faab-ol-bot/google-key.json
+chmod 600 ~/.cloudvolume/secrets/cave-secret.json ~/.config/faab-ol-bot/env
 ```
+
+With a Google key, also lock it (`chmod 600 ~/.config/faab-ol-bot/google-key.json`), open the config file:
 
 ```bash
 nano ~/.config/faab-ol-bot/env
 ```
 
-Change the `GOOGLE_APPLICATION_CREDENTIALS` line to the server's home folder, for example
+and change the `GOOGLE_APPLICATION_CREDENTIALS` line to the server's home folder, for example
 `GOOGLE_APPLICATION_CREDENTIALS=/home/USER/.config/faab-ol-bot/google-key.json`, then save (Ctrl+O, Return) and quit
 (Ctrl+X).
 

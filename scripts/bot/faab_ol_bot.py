@@ -43,7 +43,9 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
   SLACK_BOT_TOKEN                 xoxb-... (Slack app 'faab-ol-bot', scope chat:write)        needed for --post
   FAAB_OL_BOT_CHANNEL             channel id, C...                                           needed for --post
   FAAB_SHEET_ID                   the id in the sheet's URL (/spreadsheets/d/<id>/edit)      needed for --live
-  GOOGLE_APPLICATION_CREDENTIALS  service-account JSON key (sheet shared with it as Viewer)  needed for --live
+                                  (or the whole URL); a sheet shared as 'anyone with the link can view' needs no more
+  GOOGLE_APPLICATION_CREDENTIALS  optional: service-account JSON key, for a sheet NOT shared by link (shared with the
+                                  service account as Viewer instead)
   FAAB_OL_BOT_PEOPLE              optional JSON {"initials or name": "Slack user id U..."} for @mentions
   FAAB_SEATABLE_TOKEN             read-only API token of the base holding aedes_main         needed for not_in_seatable
                                   (without it, seaserpent's own SEATABLE_TOKEN is tried, still opened read-only)
@@ -154,14 +156,34 @@ def need(*keys):
         sys.exit(f"missing config: {', '.join(missing)} (environment or {CONFIG}; see faab/docs/faab-ol-bot.md)")
 
 
+def sheet_id():
+    """FAAB_SHEET_ID: the id in the sheet's URL, or the whole URL"""
+    v = os.environ["FAAB_SHEET_ID"].strip()
+    m = re.search(r"/d/([\w-]+)", v)
+    return m.group(1) if m else v
+
+
 def export_live(path):
-    """the live Google Sheet as xlsx, read with the service account (scope drive.readonly: it cannot edit)"""
-    need("FAAB_SHEET_ID", "GOOGLE_APPLICATION_CREDENTIALS")
+    """the live Google Sheet as xlsx. Without GOOGLE_APPLICATION_CREDENTIALS (David 2026-12-04: the sheet is shared as
+    'anyone with the link can view'): its public xlsx export, no login; it stops with a clear message when the sheet is
+    not shared that way. With it: the service account (scope drive.readonly: it cannot edit)."""
+    need("FAAB_SHEET_ID")
+    fid = sheet_id()
+    if not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        import requests
+        r = requests.get(f"https://docs.google.com/spreadsheets/d/{fid}/export", params={"format": "xlsx"},
+                         timeout=180)
+        if r.status_code != 200 or not r.content.startswith(b"PK"):  # an xlsx is a zip; a login page is HTML
+            sys.exit(f"could not read the sheet through its link (HTTP {r.status_code}, "
+                     f"{r.headers.get('Content-Type', '?').split(';')[0]}): is it shared as 'Anyone with the link: "
+                     "Viewer'? If not, set up the service account (faab/docs/faab-ol-bot.md, Part 3)")
+        open(path, "wb").write(r.content)
+        return path
     from google.auth.transport.requests import AuthorizedSession
     from google.oauth2 import service_account
     cr = service_account.Credentials.from_service_account_file(
         os.environ["GOOGLE_APPLICATION_CREDENTIALS"], scopes=["https://www.googleapis.com/auth/drive.readonly"])
-    sess, fid = AuthorizedSession(cr), os.environ["FAAB_SHEET_ID"]
+    sess = AuthorizedSession(cr)
     r = sess.get(f"https://www.googleapis.com/drive/v3/files/{fid}/export", params={"mimeType": XLSX}, timeout=180)
     if r.status_code == 403 and "fileNotExportable" in r.text:  # an uploaded .xlsx, not a Google Sheet: download it
         r = sess.get(f"https://www.googleapis.com/drive/v3/files/{fid}", params={"alt": "media"}, timeout=180)
@@ -858,7 +880,7 @@ def main():
         need("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
     if a.serve:
         if not a.book:
-            need("FAAB_SHEET_ID", "GOOGLE_APPLICATION_CREDENTIALS")
+            need("FAAB_SHEET_ID")
         os.makedirs(OUT, exist_ok=True)
         return serve(a)
     if not (a.book or a.live):
