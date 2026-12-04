@@ -49,6 +49,9 @@ def _slash(m):
 
 DATE_TEXT = [  # text forms of a date -> (year, month, day) or None when ambiguous
     (re.compile(r"(\d\d)-(\d\d)-(\d\d)"), lambda m: (2000 + int(m[1]), int(m[2]), int(m[3]))),  # yy-mm-dd, as shown
+    # yy-m-d typed without the zeros (2026-12-04: '26-12-3' on three PRs rows went to notes); only for plausible
+    # project years, so '12-3-26' (m-d-yy) is not read as 2012
+    (re.compile(r"(2[4-9]|3[0-5])-(\d{1,2})-(\d{1,2})"), lambda m: (2000 + int(m[1]), int(m[2]), int(m[3]))),
     (re.compile(r"(\d{4})-(\d\d)-(\d\d)"), lambda m: (int(m[1]), int(m[2]), int(m[3]))),  # yyyy-mm-dd
     (re.compile(r"(\d\d)-(\d\d)-(\d{4})"), lambda m: (int(m[3]), int(m[2]), int(m[1]))),  # dd-mm-yyyy (seen 23-10-2026)
     (re.compile(r"(\d{1,2})/(\d{1,2})/(\d\d|\d{4})"), _slash),  # d/m/y or m/d/y, decided by which part exceeds 12
