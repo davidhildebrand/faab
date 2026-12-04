@@ -48,7 +48,20 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
   FAAB_SEATABLE_TOKEN             read-only API token of the base holding aedes_main         needed for not_in_seatable
                                   (without it, seaserpent's own SEATABLE_TOKEN is tried, still opened read-only)
   FAAB_SEATABLE_SERVER            optional, default https://flytable.mrc-lmb.cam.ac.uk/
+  SLACK_APP_TOKEN                 xapp-... app-level token (scope connections:write)          needed for --listen
+  FAAB_OL_BOT_ONLY                optional, a Slack member id U...: solo mode, the bot writes to this person only
+  FAAB_OL_BOT_ADMINS              member ids (comma-separated) the listener answers when not in solo mode
 Printed output is counts only (no names, no root ids).
+Solo mode (FAAB_OL_BOT_ONLY; David 2026-12-04: "at first, I want the bot to only report to me and not write to other
+users"): slack() sends nothing but chat.postMessage into that person's DM with the bot (the daily post too, instead of
+FAAB_OL_BOT_CHANNEL) and removes @mentions of anyone else; any other call is refused unsent. Delete the line to post to
+the channel again: each daily check reads the config file afresh; the listener reads it when the bot starts.
+Listener (--listen with --serve; David 2026-12-04): Socket Mode, so no open port, receives direct messages to the bot,
+@mentions and /faab-ol. Commands: check (every open issue now, new = not in the last daily post; at most once per 10
+minutes; the daily post's memory is not changed), cell ROOT_ID (the sheet's rows of one cell, also rows whose xyz is
+on it now: one CAVE call, >= 10 s apart), status, help.
+Only FAAB_OL_BOT_ONLY (solo) or FAAB_OL_BOT_ADMINS are answered, always by direct message, never in a channel; anyone
+else gets no answer at all. Needs the slack_sdk package (pip install -e 'faab[bot]').
 Persistent mode (--serve, David 2026-11-15: run inside screen / tmux on the Ubuntu machine, like banc-bot): the process
 stays up and runs the check every day at --at (UTC, default 06:30 = the quietest hour of the CAVE edit log), each run
 in a fresh subprocess (so code updated with --pull, git pull --ff-only before each run, is used without a restart). A
@@ -62,7 +75,9 @@ http://127.0.0.1:8765/ (--bind / --port), --activity-now builds it once. Per-per
 default bind and open it through an SSH tunnel.
 Setup walkthrough: faab/docs/faab-ol-bot.md.
 Usage: faab_ol_bot.py (--book BACKUP.xlsx | --live) [--post] [--all] [--no-state] [--max-lines 40]
-       faab_ol_bot.py --serve [--post] [--pull] [--at 06:30] [--run-now] [--activity] [--host] [--book BACKUP.xlsx]
+       faab_ol_bot.py --serve [--post] [--pull] [--at 06:30] [--run-now] [--activity] [--host] [--listen]
+                      [--book BACKUP.xlsx]
+       faab_ol_bot.py --cell ROOT_ID (--book BACKUP.xlsx | --live)
        faab_ol_bot.py --activity-now"""
 import argparse
 import collections
@@ -108,6 +123,9 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
 }
 
 
+LOADED = set()  # the keys load_config took from CONFIG (not from the environment)
+
+
 def load_config():
     """KEY=value lines (an 'export ' prefix and quotes allowed) from CONFIG into the environment; existing variables
     win. Nothing is printed."""
@@ -118,7 +136,16 @@ def load_config():
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.removeprefix("export ").split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+        if k.strip() not in os.environ:
+            os.environ[k.strip()] = v.strip().strip("'\"")
+            LOADED.add(k.strip())
+
+
+def child_env():
+    """the environment for a check run as a subprocess, without the values taken from CONFIG, so the child reads the
+    file afresh (2026-12-04: a changed channel, or solo mode switched off, reached the daily check only after a
+    restart, because the inherited values won)"""
+    return {k: v for k, v in os.environ.items() if k not in LOADED}
 
 
 def need(*keys):
@@ -379,15 +406,48 @@ def compose(issues, new_keys, source, when, all_=False, max_lines=40, people_map
     return "\n".join(lines), details
 
 
+class SlackError(RuntimeError):
+    """a Slack call that Slack refused, or that solo mode did not send"""
+
+
+SOLO_DM = set()  # solo mode: ids (D...) of that person's direct-message conversation with the bot, learned from Slack
+MENTION = re.compile(r"<!(?:channel|here|everyone|subteam\^[^>]*)>|<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
+
+
+def solo():
+    """FAAB_OL_BOT_ONLY: the one Slack member the bot writes to in solo mode, else ''"""
+    return os.environ.get("FAAB_OL_BOT_ONLY", "").strip()
+
+
 def slack(method, **payload):
+    """one Slack Web API call as the bot; SlackError when Slack says no. Solo mode (FAAB_OL_BOT_ONLY): only
+    chat.postMessage into that person's DM with the bot (their member id as channel, or the DM's own id), with every
+    @mention of someone else and @channel / @here removed; anything else raises SlackError and nothing is sent."""
     import requests
+    only = solo()
+    if only:
+        if method != "chat.postMessage" or payload.get("channel") not in {only} | SOLO_DM:
+            raise SlackError(f"solo mode: {method} to {payload.get('channel')} not sent (writes only to FAAB_OL_BOT_ONLY)")
+        payload["text"] = MENTION.sub(lambda m: m.group(0) if m.group(1) == only else "", payload.get("text", ""))
     r = requests.post(f"https://slack.com/api/{method}", timeout=30, data=json.dumps(payload),
                       headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}",
                                "Content-Type": "application/json; charset=utf-8"})
     d = r.json()
     if not d.get("ok"):
-        sys.exit(f"Slack {method} failed: {d.get('error')}")
+        raise SlackError(f"Slack {method} failed: {d.get('error')}")
+    if only and payload.get("channel") == only and d.get("channel"):
+        SOLO_DM.add(d["channel"])
     return d
+
+
+def post(channel, summary, details=(), thread_ts=None):
+    """summary as a message (in thread_ts's thread when given), details as replies in its thread"""
+    top = slack("chat.postMessage", channel=channel, text=summary, unfurl_links=False, unfurl_media=False,
+                **({"thread_ts": thread_ts} if thread_ts else {}))
+    for d in details:
+        slack("chat.postMessage", channel=top["channel"], text=d, thread_ts=thread_ts or top["ts"],
+              unfurl_links=False, unfurl_media=False)
+    return top
 
 
 ACTIVITY = os.path.join(OUT, "activity")  # the time-spent page's data (CAVE edit log cache) and the page itself
@@ -444,14 +504,147 @@ def host(bind, port, log=print):
     return srv
 
 
+# ---- the listener: direct messages, @mentions and /faab-ol (David 2026-12-04), in the style of banc-bot (plain-text
+# commands in a DM, the answer in the same conversation, a long one in a thread under the question)
+CELL_ID = re.compile(r"(?<!\d)\d{18}(?!\d)")
+CELL_FIELDS = ("status", "proofreader", "annotation", "xyz", "SeaTable", "notes")
+HELP = ("*faab-ol-bot* reads the FAAB optic-lobe tracking sheet; it never edits anything. Send me a direct message "
+        "(or `/faab-ol ...`, or @mention me) with:\n"
+        "• `check`: check the sheet now and list every open issue (new = not in the last daily post). At most once "
+        "every 10 minutes\n"
+        "• `cell 648518347606609544`, or just the root id, or the id and `?`: that cell's rows on the sheet\n"
+        "• `status`: when the sheet was last checked and when it is checked next\n"
+        "• `help`: this list")
+
+
+def cell_rows(rows, rid, source):
+    """Slack text: the sheet's rows of cell rid: its root_id_curr or root_id_orig is rid, or its xyz is on rid now
+    (x['at'], the root at the xyz, as in the bot's messages; the sheet's ids can be older)"""
+    ids = lambda x: (x["v"].get("root_id_curr", ""), x["v"].get("root_id_orig", ""), x.get("at", ""))
+    hit = [x for x in rows if rid in ids(x)]
+    if not hit:
+        return (f"{rid} is on no row of the {source}: no root_id_curr or root_id_orig is this id, and no row's xyz "
+                "is on this cell now.")
+    out = [f"*{rid}* on the {source}: {len(hit)} row{'s' if len(hit) != 1 else ''}"]
+    for x in sorted(hit, key=lambda x: (x["tab"], x.get("group") or 0)):
+        v, (cu, orig, at) = x["v"], ids(x)
+        where = x["tab"] + (f" group {x['group']}" if x.get("group") is not None else "")
+        if cu != rid and at == rid:
+            where += f" (its xyz is on this cell; the sheet's root_id_curr is {cu or 'blank'})"
+        elif cu != rid:
+            where += f" (as root_id_orig; root_id_curr {cu or 'blank'})"
+        elif at and at != rid:
+            where += " (its xyz is on " + ("no cell" if at == "0" else at) + ")"
+        bits = [f"{k} {v[k].strip()[:150]}" for k in CELL_FIELDS if v.get(k, "").strip()]
+        out.append(f"• {where}: " + (" · ".join(bits) or "no status, people, annotation, or xyz"))
+    return "\n".join(out)
+
+
+def parse_command(text):
+    """(command, root id) from a DM, an @mention or /faab-ol text: 'check' | 'cell' | 'status' | 'help' | 'unknown'
+    (then the second item is the unknown word)"""
+    t = MENTION.sub(" ", text or "").replace("&gt;", ">")
+    words = t.lower().split()
+    m = CELL_ID.search(t)
+    if not words:
+        return "help", ""
+    if words[0] in ("check", "run"):
+        return "check", ""
+    if words[0] == "cell" or (m and words[0].rstrip("?") == m.group()):
+        return "cell", m.group() if m else ""
+    if words[0] in ("status", "help", "?"):
+        return ("help" if words[0] == "?" else words[0]), ""
+    return "unknown", words[0][:40]
+
+
+def make_handler(allowed, start, ack, log):
+    """the Socket Mode request handler, handle(type, envelope_id, payload). ack(envelope_id, payload or None) answers
+    Slack at once (within its 3 s). A request from a member in `allowed` goes to start(user, text, where), where =
+    (channel, ts of the question) for a DM (the answer goes there, a long one in its thread) and (member id, None)
+    otherwise (the answer goes to their DM, never into a channel). Anyone else gets no answer at all: an empty
+    acknowledgement, so their /faab-ol just disappears. Skipped like banc-bot: bot messages, edits and other subtypes,
+    replies inside threads; also a repeat (one DM can come as message.im and as app_mention)."""
+    seen = collections.deque(maxlen=500)
+    only = solo()
+
+    def handle(kind, envelope_id, payload):
+        if kind == "slash_commands":
+            user = payload.get("user_id", "")
+            ack(envelope_id, {"text": "On it: my answer comes as a direct message."} if user in allowed else None)
+            if user in allowed:
+                start(user, payload.get("text", ""), (user, None))
+            else:
+                log("listener: /faab-ol from someone not on the list, not answered")
+            return
+        ack(envelope_id, None)
+        if kind != "events_api":
+            return
+        ev = payload.get("event") or {}
+        dm = ev.get("type") == "message" and ev.get("channel_type") == "im"
+        if not (dm or ev.get("type") == "app_mention") or ev.get("bot_id") or ev.get("subtype"):
+            return
+        if dm and ev.get("thread_ts"):
+            return
+        key = f"{ev.get('channel')}|{ev.get('ts')}"
+        if key in seen:
+            return
+        seen.append(key)
+        user = ev.get("user", "")
+        if user not in allowed:
+            log("listener: a message from someone not on the list, not answered")
+            return
+        if dm and only and user == only:
+            SOLO_DM.add(ev.get("channel"))  # message.im = the 1:1 conversation of this person with the bot
+        start(user, ev.get("text", ""), (ev.get("channel"), ev.get("ts")) if dm else (user, None))
+    return handle
+
+
+def listen(start, log):
+    """connect to Slack in Socket Mode (SLACK_APP_TOKEN): DMs, @mentions and /faab-ol reach this process with no
+    open port; the slack_sdk package's built-in client reconnects by itself. Returns the client, or None when off."""
+    try:
+        from slack_sdk.socket_mode import SocketModeClient
+        from slack_sdk.socket_mode.response import SocketModeResponse
+        from slack_sdk.web import WebClient
+    except ImportError:
+        log("listener OFF: the slack_sdk package is missing (pip install -e 'faab[bot]', see the guide)")
+        return None
+    only = solo()
+    allowed = {only} if only else {u.strip() for u in os.environ.get("FAAB_OL_BOT_ADMINS", "").split(",") if u.strip()}
+    if not allowed:
+        log("listener OFF: nobody may use it (set FAAB_OL_BOT_ONLY or FAAB_OL_BOT_ADMINS, see the guide)")
+        return None
+    sm = SocketModeClient(app_token=os.environ["SLACK_APP_TOKEN"],
+                          web_client=WebClient(token=os.environ["SLACK_BOT_TOKEN"]))
+    handle = make_handler(allowed, start, lambda eid, p: sm.send_socket_mode_response(
+        SocketModeResponse(envelope_id=eid, payload=p)), log)
+
+    def on_request(client, req):
+        try:
+            handle(req.type, req.envelope_id, req.payload or {})
+        except Exception as e:  # keep listening whatever one request does
+            log(f"listener: {type(e).__name__}: {e}")
+    sm.socket_mode_request_listeners.append(on_request)
+    sm.connect()
+    log("listener on: " + ("answers one person (solo mode)" if only else f"answers {len(allowed)} member(s)")
+        + "; commands check, cell, status, help")
+    return sm
+
+
 def serve(a):
-    """persistent mode: the daily check at a.at UTC, each run a fresh subprocess; retries; never twice a day"""
+    """persistent mode: the daily check at a.at UTC, each run a fresh subprocess; retries; never twice a day. With
+    a.listen also the listener (commands check / cell / status / help); one check at a time (check_lock)"""
     import subprocess
+    import threading
     import time
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the faab repository
     log_path, last_path = os.path.join(OUT, "serve.log"), os.path.join(OUT, "last_run.txt")
     hh, mm = (int(x) for x in a.at.split(":"))
     utcnow = lambda: datetime.datetime.now(datetime.timezone.utc)
+    me = [sys.executable, os.path.abspath(__file__)]
+    source = ["--book", a.book] if a.book else ["--live"]
+    check_lock, cell_lock = threading.Lock(), threading.Lock()
+    info = dict(started=utcnow(), manual=None, next=None)
 
     def log(msg):
         line = f"{utcnow():%Y-%m-%d %H:%M:%S} UTC  {msg}"
@@ -461,22 +654,108 @@ def serve(a):
     def slot(day):
         return datetime.datetime.combine(day, datetime.time(hh, mm), tzinfo=datetime.timezone.utc)
 
-    def run_once():
+    def run_check(manual=False):
+        """the check in a fresh subprocess, which reads the config file afresh (the caller holds check_lock): daily
+        = as configured (--post), manual = every open issue, nothing posted by it, the state read but not changed;
+        (ok, stdout)"""
         if a.pull:
             p = subprocess.run(["git", "-C", repo, "pull", "--ff-only"], capture_output=True, text=True)
             log("code: " + ((p.stdout or p.stderr).strip().splitlines() or ["?"])[-1])
-        cmd = [sys.executable, os.path.abspath(__file__)] + (["--book", a.book] if a.book else ["--live"]) \
-            + (["--post"] if a.post else [])
+        what = "manual check" if manual else "check"
+        cmd = me + source + (["--all"] if manual else (["--post"] if a.post else []))
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=3 * 3600)
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=3 * 3600, env=child_env())
         except subprocess.TimeoutExpired:
-            log("check: no result after 3 h, stopped")
-            return False
+            log(f"{what}: no result after 3 h, stopped")
+            return False, ""
         for ln in (p.stdout + p.stderr).splitlines():
             if ln.strip() and not re.search(r"it/s\]|s/it\]|Segmentation IDs", ln):
                 log("  " + ln)
-        log(f"check: {'done' if p.returncode == 0 else f'FAILED (exit {p.returncode})'}")
-        return p.returncode == 0
+        log(f"{what}: {'done' if p.returncode == 0 else f'FAILED (exit {p.returncode})'}")
+        return p.returncode == 0, p.stdout
+
+    def say(where, text):
+        """an answer in the asker's DM; in the thread of their question when it is long (banc-bot's 1500)"""
+        ch, ts = where
+        return post(ch, text[:3900], thread_ts=ts if ts and len(text) > 1500 else None)
+
+    def manual_check(where):
+        now = utcnow()
+        if check_lock.locked():
+            return say(where, "A check is running right now; ask again when it is done (a few minutes).")
+        if info["manual"] and now - info["manual"] < datetime.timedelta(minutes=10):
+            nxt = info["manual"] + datetime.timedelta(minutes=10)
+            return say(where, f"The last check on request started at {info['manual']:%H:%M} UTC; the next one can "
+                              f"start at {nxt:%H:%M} UTC.")
+        if not check_lock.acquire(blocking=False):
+            return say(where, "A check is running right now; ask again when it is done (a few minutes).")
+        try:
+            info["manual"] = now
+            say(where, "Checking the sheet now; it takes a few minutes.")
+            ok, out = run_check(manual=True)
+        finally:
+            check_lock.release()
+        m = re.search(r"^message: (.+?) \(\d+ detail", out, re.M)
+        if not ok or not m:
+            return say(where, "The check failed; serve.log on the bot's machine says why.")
+        parts = [p.strip() for p in open(m.group(1), encoding="utf-8").read().split("\n\n---\n\n")]
+        post(where[0], parts[0], [p for p in parts[1:] if p])  # like the daily post: details in its thread
+
+    def cell(where, rid):
+        if not rid:
+            return say(where, "Which cell? Send its 18-digit root id, e.g. `cell 648518347606609544`.")
+        if not cell_lock.acquire(blocking=False):
+            return say(where, "One cell at a time: ask again in a moment.")
+        try:  # one CAVE call per lookup, >= 10 s apart
+            if info.get("cell") and (wait := 10 - (utcnow() - info["cell"]).total_seconds()) > 0:
+                time.sleep(wait)
+            info["cell"] = utcnow()
+            p = subprocess.run(me + ["--cell", rid] + source, capture_output=True, text=True, timeout=600,
+                               env=child_env())
+        finally:
+            cell_lock.release()
+        m = re.search(r"^answer: (.+)$", p.stdout, re.M)
+        if p.returncode or not m:
+            log(f"cell: FAILED (exit {p.returncode}): " + " / ".join((p.stdout + p.stderr).strip().splitlines()[-2:]))
+            return say(where, "The lookup failed; serve.log on the bot's machine says why.")
+        say(where, open(m.group(1), encoding="utf-8").read().strip())
+
+    def status():
+        return (f"faab-ol-bot has been running since {info['started']:%Y-%m-%d %H:%M} UTC. It checks the "
+                + ("live sheet" if not a.book else "backup " + os.path.basename(a.book)[:19])
+                + f" every day at {a.at} UTC"
+                + (" and posts what is new" + (" to you only (solo mode)" if solo() else "") if a.post
+                   else " without posting (dry runs)")
+                + f". Last daily check: {last or 'none yet'}; next: "
+                + (f"{info['next']:%Y-%m-%d %H:%M} UTC" if info["next"] else "not known yet")
+                + ". Last check on request: " + (f"{info['manual']:%Y-%m-%d %H:%M} UTC" if info["manual"] else "none")
+                + ("; one is running now." if check_lock.locked() else "."))
+
+    def job(user, text, where):
+        cmd, arg = parse_command(text)
+        log(f"listener: {cmd}")
+        try:
+            if cmd == "check":
+                manual_check(where)
+            elif cmd == "cell":
+                cell(where, arg)
+            elif cmd == "status":
+                say(where, status())
+            elif cmd == "unknown":
+                say(where, f"I don't know `{arg}`.\n" + HELP)
+            else:
+                say(where, HELP)
+        except Exception as e:  # SlackError included: the listener goes on
+            log(f"listener: {cmd} failed: {type(e).__name__}: {e}")
+
+    def start(user, text, where):
+        threading.Thread(target=job, args=(user, text, where), daemon=True).start()
+
+    def next_check(now):
+        if retry_at:
+            return retry_at
+        return slot(now.date()) if now < slot(now.date()) and last != now.date().isoformat() \
+            else slot(now.date() + datetime.timedelta(days=1))
 
     last = open(last_path).read().strip() if os.path.exists(last_path) else ""
     now = utcnow()
@@ -486,17 +765,21 @@ def serve(a):
         last = now.date().isoformat()  # first start after today's time: the first run is tomorrow
     if a.host:
         host(a.bind, a.port, log)
-    log(f"faab-ol-bot serving: the check runs every day at {a.at} UTC ("
-        + ("posts to Slack" if a.post else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
-        + ("; then the time-spent page" if a.activity else "") + f"); log {log_path}; stop with Ctrl+C")
     waits, attempt, retry_at, beat = [15, 30, 60], 0, None, None
+    log(f"faab-ol-bot serving: the check runs every day at {a.at} UTC ("
+        + (("posts to one person only (solo mode)" if solo() else "posts to Slack") if a.post
+           else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
+        + ("; then the time-spent page" if a.activity else "") + f"); log {log_path}; stop with Ctrl+C")
+    sm = listen(start, log) if a.listen else None
     try:
         while True:
             now = utcnow()
+            info["next"] = next_check(now)
             due = (retry_at is not None and now >= retry_at) or (
                 retry_at is None and (a.run_now and not last or now >= slot(now.date())) and last != now.date().isoformat())
             if due:
-                ok = run_once()
+                with check_lock:  # waits for a check on request to finish
+                    ok, _ = run_check()
                 if a.activity and (ok or attempt >= len(waits)):  # once a day, after the check
                     run_activity(log)
                 if ok or attempt >= len(waits):
@@ -510,13 +793,14 @@ def serve(a):
                     log(f"retry {attempt} of {len(waits)} at {retry_at:%H:%M} UTC")
                 a.run_now = False
             if beat is None or now - beat >= datetime.timedelta(hours=6):
-                nxt = retry_at or (slot(now.date()) if now < slot(now.date()) and last != now.date().isoformat()
-                                   else slot(now.date() + datetime.timedelta(days=1)))
-                log(f"alive; next check {nxt:%Y-%m-%d %H:%M} UTC")
+                log(f"alive; next check {next_check(now):%Y-%m-%d %H:%M} UTC")
                 beat = now
             time.sleep(30)
     except KeyboardInterrupt:
         log("stopped (Ctrl+C)")
+    finally:
+        if sm is not None:
+            sm.close()
 
 
 def main():
@@ -538,13 +822,40 @@ def main():
     ap.add_argument("--host", action="store_true", help="serve the time-spent page over HTTP (with --serve)")
     ap.add_argument("--bind", default="127.0.0.1", help="address for --host (default 127.0.0.1 = this machine only)")
     ap.add_argument("--port", type=int, default=8765, help="port for --host (default 8765)")
+    ap.add_argument("--listen", action="store_true", help="answer DMs, @mentions and /faab-ol (with --serve; needs "
+                    "SLACK_APP_TOKEN and FAAB_OL_BOT_ONLY or FAAB_OL_BOT_ADMINS)")
+    ap.add_argument("--cell", help="write one cell's rows on the sheet to a file and print its path (the listener's "
+                    "'cell' command)")
     a = ap.parse_args()
     load_config()
     if a.activity_now:
         os.makedirs(OUT, exist_ok=True)
         return None if run_activity() else sys.exit(1)
+    if a.cell:
+        if not (a.book or a.live) or not CELL_ID.fullmatch(a.cell):
+            ap.error("--cell needs an 18-digit root id and --book BACKUP.xlsx or --live")
+        os.makedirs(OUT, exist_ok=True)
+        book = export_live(os.path.join(OUT, "live_cell.xlsx")) if a.live else a.book  # not the check's live.xlsx
+        source = "live sheet" if a.live else f"backup {os.path.basename(a.book)[:19]}"
+        rows, note = scan(openpyxl.load_workbook(book)), ""
+        pts = [x for x in rows if len(XYZ.findall(x["v"].get("xyz", ""))) == 3]
+        try:  # the root at each row's xyz, as the bot's messages name cells: one CAVE call (the points are cached)
+            for x, r in zip(pts, roots_at_xyz([x["v"]["xyz"] for x in pts])):
+                x["at"] = str(r)
+        except Exception as e:
+            note = f"\n(CAVE could not be reached ({type(e).__name__}), so only the sheet's own ids were compared.)"
+        path = os.path.join(OUT, f"{utc_stamp()}_cell.md")
+        open(path, "w", encoding="utf-8").write(cell_rows(rows, a.cell, source) + note + "\n")
+        print(f"answer: {path}")  # the path only: the answer names people and root ids
+        return None
+    if a.listen and not a.serve:
+        ap.error("--listen runs with --serve")
     if a.post:
-        need("SLACK_BOT_TOKEN", "FAAB_OL_BOT_CHANNEL")
+        need("SLACK_BOT_TOKEN")
+        if not solo():
+            need("FAAB_OL_BOT_CHANNEL")
+    if a.listen:
+        need("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
     if a.serve:
         if not a.book:
             need("FAAB_SHEET_ID", "GOOGLE_APPLICATION_CREDENTIALS")
@@ -566,7 +877,8 @@ def main():
     first = not a.no_state and not os.path.exists(STATE)
     keys = {i["key"] for i in issues}
     new_keys = keys if (first or a.no_state) else keys - seen
-    pm = json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"])) if os.environ.get("FAAB_OL_BOT_PEOPLE") else None
+    pm = json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"])) if os.environ.get("FAAB_OL_BOT_PEOPLE") and not solo() \
+        else None  # solo mode: nobody else is @mentioned
     summary, details = compose(issues, new_keys, source, when, all_=a.all, max_lines=a.max_lines, people_map=pm,
                                notes=notes)
     msg_path = os.path.join(OUT, f"{stamp}_message.md")
@@ -577,12 +889,12 @@ def main():
     print(f"message: {msg_path} ({len(details)} detail message(s))")
     if a.post:
         if new_keys or a.all or first:
-            top = slack("chat.postMessage", channel=os.environ["FAAB_OL_BOT_CHANNEL"], text=summary,
-                        unfurl_links=False, unfurl_media=False)
-            for d in details:
-                slack("chat.postMessage", channel=os.environ["FAAB_OL_BOT_CHANNEL"], text=d, thread_ts=top["ts"],
-                      unfurl_links=False, unfurl_media=False)
-            print(f"posted to Slack: summary + {len(details)} thread message(s)")
+            try:  # solo mode: to that person's DM only, whatever FAAB_OL_BOT_CHANNEL says
+                post(solo() or os.environ["FAAB_OL_BOT_CHANNEL"], summary, details)
+            except SlackError as e:
+                sys.exit(str(e))
+            print(f"posted to Slack{' (solo mode: one person)' if solo() else ''}: summary + {len(details)} thread "
+                  "message(s)")
         else:
             print("nothing new: not posted")
     if not a.no_state and a.post:  # only a real post moves the 'already reported' line; dry runs leave it

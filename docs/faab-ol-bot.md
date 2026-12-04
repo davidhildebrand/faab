@@ -140,6 +140,18 @@ FAAB_OL_BOT_CHANNEL=C0123456789
 SLACK_APP_TOKEN=xapp-your-token
 ```
 
+**Solo mode: the bot writes only to you.** To start with, add a fourth line with your own Slack member id (click your
+name in Slack, **Profile**, the **⋮** menu, **Copy member ID**; it starts with `U`):
+
+```text
+FAAB_OL_BOT_ONLY=U0123ABCDEF
+```
+
+Then the daily report goes to your direct messages with the bot instead of the channel, nobody else is @mentioned,
+the bot answers only you, and any other message it might try to send is refused before it leaves the machine. To
+go public later, delete the line: the next daily check posts to `FAAB_OL_BOT_CHANNEL` (no restart needed; restart
+the bot so the commands follow too).
+
 A first real post to the test channel, from a backup (the summary goes to the channel, the details into its thread):
 
 ```bash
@@ -247,10 +259,12 @@ python3 -m venv ~/faab-ol-bot/venv && ~/faab-ol-bot/venv/bin/python -m pip insta
 ```
 
 ```bash
-~/faab-ol-bot/venv/bin/python -m pip install -e "$HOME/faab-ol-bot/faab[flytable]" openpyxl google-auth requests
+~/faab-ol-bot/venv/bin/python -m pip install -e "$HOME/faab-ol-bot/faab[bot]"
 ```
 
-(`[flytable]` adds `seaserpent`, the SeaTable reader. On a machine set up before 2026-11-24, run this line once more.)
+(`[bot]` adds what the bot needs beyond the analysis code: `seaserpent` (the SeaTable reader), `slack_sdk` (for
+commands, DMs, and @mentions), `openpyxl`, `google-auth`, and `requests`. On a machine set up before 2026-12-04, run
+this line once more.)
 
 The code puts its scratch files in `~/faab-ol-bot/tmp` (the folder next to the repository), as on the Mac.
 
@@ -316,11 +330,12 @@ Start a session named `faab-ol-bot`:
 tmux new -s faab-ol-bot
 ```
 
-Inside it, start the bot. `--serve` keeps it running and checks every day at 06:30 UTC, `--post` posts to Slack, and
-`--pull` updates the code from GitHub before each check (so a change pushed to `main` is used the next morning):
+Inside it, start the bot. `--serve` keeps it running and checks every day at 06:30 UTC, `--post` posts to Slack,
+`--pull` updates the code from GitHub before each check (so a change pushed to `main` is used the next morning), and
+`--listen` answers commands (Part 8):
 
 ```bash
-~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull --run-now
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull --listen --run-now
 ```
 
 `--run-now` makes it check once right away, so you see the first post (to the test channel) without waiting for
@@ -364,7 +379,7 @@ crontab -e
 and add this line at the end, then save:
 
 ```text
-@reboot tmux new -d -s faab-ol-bot "$HOME/faab-ol-bot/venv/bin/python $HOME/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull"
+@reboot tmux new -d -s faab-ol-bot "$HOME/faab-ol-bot/venv/bin/python $HOME/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull --listen"
 ```
 
 **How it behaves.**
@@ -457,7 +472,7 @@ Only do this before the bot's first build. Once it is running, it keeps its own 
 **Daily, and served.** Add `--activity --host` to the command that runs in tmux (Part 5) and to the `@reboot` line:
 
 ```bash
-~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull --activity --host
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull --listen --activity --host
 ```
 
 The bot prints `time-spent page served at http://127.0.0.1:8765/` and, after each daily check, `time-spent page: page
@@ -527,11 +542,34 @@ block. When the bot is not running, nginx answers `502 Bad Gateway`.
 - To start over, so that the next post lists every open issue as new, move `~/faab-ol-bot/tmp/faab_ol_bot/state.json`
   somewhere else.
 
-## Later: answering messages
+## Part 8: commands, DMs, and @mentions
 
-banc-bot answers messages instantly because it holds an open connection to Slack ("Socket Mode"; no public address
-needed). The same running process can do that here, for example a direct message `check` to run the checks now, or
-`check 648518347606609544` to see one cell's rows. The Slack app side is ready (the Part 2 manifest: Socket Mode, the
-`/faab-ol` command, the `message.im` and `app_mention` events, and the `xapp-` token as `SLACK_APP_TOKEN`); the
-listener in the bot (the `slack_bolt` package) is not written yet. Until it is, `/faab-ol` answers with a Slack error
-and DMs and @mentions go unanswered. The daily check stays as it is.
+Like banc-bot, the running bot holds an open connection to Slack ("Socket Mode"; no ports or public address needed),
+so it answers within seconds. It needs the Part 2 manifest, the `xapp-` token as `SLACK_APP_TOKEN`, the `slack_sdk`
+package (`faab[bot]`, Part 4), and `--listen` on the command in tmux (Part 5).
+
+Send the bot a direct message (or type `/faab-ol ...` anywhere, or @mention it):
+
+| command | what it does |
+|---|---|
+| `check` | checks the live sheet now and lists every open issue; "new" means not in the last daily post. At most once every 10 minutes, and not while another check runs. It does not change what the daily post remembers |
+| `cell 648518347606609544` (or just the id, or the id and `?`) | that cell's rows on the live sheet: rows whose root id is this id, and rows whose xyz is on this cell now (as the daily messages name cells, so stale sheet ids are found too). One CAVE call per lookup, at least 10 seconds apart |
+| `status` | when the sheet was last checked, when it is checked next, and whether a check is running |
+| `help` | the list of commands |
+
+As in banc-bot, the answer comes in the same direct-message conversation, a long one in a thread under your message,
+and messages inside threads are not read. Answers to `/faab-ol` and @mentions also come as a direct message, never in
+a channel.
+
+**Who it answers.** In solo mode (`FAAB_OL_BOT_ONLY`, Part 2) only you. Otherwise the members listed in
+`~/.config/faab-ol-bot/env`, comma-separated:
+
+```text
+FAAB_OL_BOT_ADMINS=U0123ABCDEF,U0456GHIJKL
+```
+
+Anyone else gets no answer at all (their `/faab-ol` just disappears). With neither line, the bot answers nobody. The
+list is read when the bot starts: restart it after a change.
+
+Run the listener on one machine only. With two running (say the Mac and Ubuntu), Slack hands each message to one of
+them at random.

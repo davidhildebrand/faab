@@ -23,6 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 flytable = ["seaserpent"]
+bot = ["seaserpent", "slack_sdk>=3.19", "openpyxl", "google-auth", "requests"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
