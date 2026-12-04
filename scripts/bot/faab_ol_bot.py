@@ -602,6 +602,16 @@ def publish(page, site, log=print):
     os.chmod(tmp, 0o644)
     os.replace(tmp, os.path.join(site, "index.html"))
     log(f"time-spent page: published to {site}/index.html")
+    import grp
+    st = os.stat(site)
+    try:
+        web_group = grp.getgrgid(st.st_gid).gr_name in ("www-data", "nginx")
+    except KeyError:
+        web_group = False
+    if (st.st_mode & 0o005) != 0o005 and not (web_group and (st.st_mode & 0o050) == 0o050):
+        # 2026-12-04: a folder made with a strict umask (drwx------) gave nginx's www-data user 403 Forbidden
+        log(f"time-spent page: WARNING: the web server may not be able to open {site} "
+            f"(permissions {oct(st.st_mode & 0o777)}): chmod 755 {site}")
     return True
 
 

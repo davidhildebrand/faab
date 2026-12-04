@@ -551,17 +551,22 @@ sudo nginx -s reload
 curl -sI https://YOUR-HOST/faab_usercontrib/ | head -n 1
 ```
 
-**4. Make the page's folder**, owned by you so the bot can write it (nginx only needs to read it):
+**4. Make the page's folder**, owned by you so the bot can write it, and open for nginx to read (nginx runs as
+`www-data`; a folder only you can open gives `403 Forbidden`):
 
 ```bash
-mkdir SITE/faab_usercontrib
+mkdir SITE/faab_usercontrib && chmod 755 SITE/faab_usercontrib
 ```
 
 If that says "Permission denied", make it with sudo and give it to yourself (`USER` = your login):
 
 ```bash
-sudo mkdir SITE/faab_usercontrib && sudo chown USER: SITE/faab_usercontrib
+sudo mkdir SITE/faab_usercontrib && sudo chown USER: SITE/faab_usercontrib && sudo chmod 755 SITE/faab_usercontrib
 ```
+
+If the page still gives `403 Forbidden`, `sudo tail -n 5 /var/log/nginx/error.log` says why, and
+`namei -l SITE/faab_usercontrib/index.html` shows the permissions of each folder on the way. The bot also warns in its
+log when the folder is closed to the web server.
 
 **5. First build**, published into the folder:
 
