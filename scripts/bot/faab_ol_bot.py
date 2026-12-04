@@ -34,10 +34,14 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 (FAAB_SEATABLE_TOKEN, below); without it the check is skipped and the summary says so
 A row's cell = its root_id_curr while that is current, else the root at its xyz. Cells are named by full root ids and
 tabs, never row numbers (rows move).
-New vs old: tmp/faab_ol_bot/state.json keeps the issues already reported; only new ones are listed (the counts always
+Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (private); everything else in one folder
+next to the code, ~/faab-ol-bot/state on the Ubuntu machine (FAAB_OL_BOT_HOME overrides): settings.json, state.json,
+last_run.txt, serve.log + logs/, reports/, activity/, cache/. Before 2026-12-04 it was tmp/faab_ol_bot (move it: see
+the guide).
+New vs old: state.json keeps the issues already reported; only new ones are listed (the counts always
 cover all open ones), and an issue that was fixed and comes back is new again. --all lists every open issue;
 --no-state neither reads nor writes the state (for test runs).
-Output: tmp/faab_ol_bot/<stamp>_message.md (the Slack text) and <stamp>_issues.tsv. With --post: the summary goes to
+Output: reports/<stamp>_message.md (the Slack text) and <stamp>_issues.tsv. With --post: the summary goes to
 the channel and the details into its thread (both as the bot). Without --post nothing leaves this computer.
 Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=value; values are never printed):
   SLACK_BOT_TOKEN                 xoxb-... (Slack app 'faab-ol-bot', scope chat:write)        needed for --post
@@ -56,7 +60,7 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
   FAAB_OL_BOT_ADMINS              optional member ids (comma-separated): with the 'users' switch on, only they are
                                   answered (not set: anyone in the workspace)
 Printed output is counts only (no names, no root ids).
-The owner's switches (tmp/faab_ol_bot/settings.json, set by DM; David 2026-12-04: "an owner-configurable flag for
+The owner's switches (state/settings.json, set by DM; David 2026-12-04: "an owner-configurable flag for
 whether sending output to other users and/or the channel should be on or off", replacing the solo mode of the same
 day): 'channel' = the daily report goes to FAAB_OL_BOT_CHANNEL (off: to the owner's DM); 'users' = the bot answers
 other people and @mentions them in reports (off: it writes to the owner only). Both start off. slack() checks them
@@ -72,21 +76,22 @@ answer now (may_use) gets no answer at all. Needs the slack_sdk package (pip ins
 Persistent mode (--serve, David 2026-11-15: run inside screen / tmux on the Ubuntu machine, like banc-bot): the process
 stays up and runs the check every day at --at (UTC, default 06:30 = the quietest hour of the CAVE edit log), each run
 in a fresh subprocess (so code updated with --pull, git pull --ff-only before each run, is used without a restart). A
-failed run is retried after 15, 30 and 60 minutes; tmp/faab_ol_bot/last_run.txt keeps the date of the last run, so a
+failed run is retried after 15, 30 and 60 minutes; last_run.txt keeps the date of the last run, so a
 restart does not repeat that day's post; started after the day's time, it waits for the next day unless --run-now.
-Everything it does goes to the screen and to tmp/faab_ol_bot/serve.log, which holds one UTC day: earlier days are in
-tmp/faab_ol_bot/logs/<stamp>_serve.log (kept, never deleted; ~10 KB a day).
+Everything it does goes to the screen and to serve.log, which holds one UTC day: earlier days are in
+logs/<stamp>_serve.log (kept, never deleted; ~10 KB a day).
 Time-spent page (David 2026-11-21: "Generate on Ubuntu server and have it host the page"; daily, everyone; nothing
 posted): --activity regenerates the proofreaders' editing-time page after each daily check (run_activity: CAVE edit
-log, read-only, cached so a day costs a few calls; scripts/admin/user_activity_plot.py --all), --host serves it at
-http://127.0.0.1:8765/ (--bind / --port), --activity-now builds it once. Per-person hours are sensitive: keep the
-default bind and open it through an SSH tunnel.
+log, read-only, cached so a day costs a few calls; scripts/admin/user_activity_plot.py --all), --activity-now builds
+it once. --site DIR publishes it as DIR/index.html for nginx (David 2026-12-04: a faab_usercontrib folder in his
+site's web folder, password-protected; DIR must exist, made after the password is in place); --host instead serves it
+at http://127.0.0.1:8765/ (--bind / --port) for an SSH tunnel. Per-person hours are sensitive: never unprotected.
 Setup walkthrough: faab/docs/faab-ol-bot.md.
 Usage: faab_ol_bot.py (--book BACKUP.xlsx | --live) [--post] [--all] [--no-state] [--max-lines 40]
-       faab_ol_bot.py --serve [--post] [--pull] [--at 06:30] [--run-now] [--activity] [--host] [--listen]
-                      [--book BACKUP.xlsx]
+       faab_ol_bot.py --serve [--post] [--pull] [--at 06:30] [--run-now] [--activity [--site DIR | --host]]
+                      [--listen] [--book BACKUP.xlsx]
        faab_ol_bot.py --cell ROOT_ID (--book BACKUP.xlsx | --live)
-       faab_ol_bot.py --activity-now"""
+       faab_ol_bot.py --activity-now [--site DIR]"""
 import argparse
 import collections
 import datetime
@@ -107,9 +112,33 @@ from faab.partners import annotation as AN
 from faab.partners.reconcile import RANK, SEATABLE_STATUSES, rank
 from faab.partners.sheet import cell_text as s, utc_stamp
 
-OUT = os.path.join(TMP, "faab_ol_bot")
-STATE = os.path.join(OUT, "state.json")
+# where the bot keeps things (David 2026-12-04: settings in tmp "seems like bad practice"; "I actually like the
+# non-private/key settings staying somewhere self-contained but not within a tmp"): the secrets in CONFIG (private,
+# ~/.config/faab-ol-bot/env); everything else in ONE folder next to the code, OUT = <folder holding the repo>/state
+# (on the Ubuntu machine ~/faab-ol-bot/state; FAAB_OL_BOT_HOME overrides): settings.json, state.json, last_run.txt,
+# serve.log + logs/, reports/, activity/ (the time-spent page's edit-log cache), cache/ (sheet downloads, cell
+# answers). Until 2026-12-04 all of it was in tmp/faab_ol_bot.
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the faab repository
 CONFIG = os.path.expanduser("~/.config/faab-ol-bot/env")
+CONFIG_DIR = os.path.dirname(CONFIG)
+OUT = os.environ.get("FAAB_OL_BOT_HOME") or os.path.join(os.path.dirname(REPO_DIR), "state")
+CACHE = os.path.join(OUT, "cache")
+OLD_OUT = os.path.join(TMP, "faab_ol_bot")
+
+
+def state_path():
+    return os.path.join(OUT, "state.json")
+
+
+def report_path(stamp, kind):
+    """reports/<stamp>_message.md (the Slack text) or _issues.tsv (every open issue) of one check"""
+    os.makedirs(os.path.join(OUT, "reports"), exist_ok=True)
+    return os.path.join(OUT, "reports", f"{stamp}_{kind}")
+
+
+def cache_path(name):
+    os.makedirs(CACHE, exist_ok=True)
+    return os.path.join(CACHE, name)
 BACKUP_TAB = re.compile(r"_b\d{6}d$")
 ID = re.compile(r"\d{18}")
 XYZ = re.compile(r"-?\d+(?:\.\d+)?")
@@ -277,7 +306,7 @@ def settings_path():
 
 
 def settings():
-    """the owner's switches, set with the listener's commands and kept in tmp/faab_ol_bot/settings.json (read afresh at
+    """the owner's switches, set with the listener's commands and kept in state/settings.json (read afresh at
     every use, so a change holds at once, also for the check subprocesses). David 2026-12-04: "an owner-configurable
     flag for whether sending output to other users and/or the channel should be on or off" and "turn on and off
     certain checks at my command (but not other users)".
@@ -294,6 +323,7 @@ def settings():
 
 
 def save_settings(d):
+    os.makedirs(os.path.dirname(settings_path()), exist_ok=True)
     tmp = settings_path() + ".tmp"
     json.dump(d, open(tmp, "w"), indent=1)
     os.replace(tmp, settings_path())
@@ -547,28 +577,50 @@ def post(channel, summary, details=(), thread_ts=None):
     return top
 
 
-ACTIVITY = os.path.join(OUT, "activity")  # the time-spent page's data (CAVE edit log cache) and the page itself
-WWW = os.path.join(ACTIVITY, "www")
+def activity_dir():
+    """the time-spent page's data: the CAVE edit-log cache, the tables, the names file, and the page (www/)"""
+    return os.path.join(OUT, "activity")
 
 
-def run_activity(log=print):
+def publish(page, site, log=print):
+    """copy the page to site/index.html for a web server (David 2026-12-04: a faab_usercontrib folder in his site's
+    web folder, behind nginx). The folder must exist already: it is made by hand after the server's password
+    protection is in place, so the page never sits unprotected in a web folder. Written to a hidden file first and
+    then renamed, so the server never hands out half a page; readable by the server (644). True when published."""
+    import shutil
+    if not os.path.isdir(site):
+        log(f"time-spent page: NOT published: {site} does not exist (make it after nginx's password is in place, "
+            "see the guide)")
+        return False
+    tmp = os.path.join(site, ".index.html.part")
+    shutil.copyfile(page, tmp)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, os.path.join(site, "index.html"))
+    log(f"time-spent page: published to {site}/index.html")
+    return True
+
+
+def run_activity(log=print, site=None):
     """the proofreaders' time-spent page (David 2026-11-21: generated on the Ubuntu machine, hosted there, nothing
     posted): scripts/admin/user_activity_ops.py reads the CAVE edit log since the last run (read-only view key; the
-    cache in ACTIVITY makes daily runs a few calls), scripts/admin/user_activity_plot.py --all writes WWW/index.html.
-    Names: FAAB_OL_BOT_NAMES or ACTIVITY/cave_user_names.csv (copied from David's cave_user_names.py run; the edit key
-    never comes here, so a new account shows as 'user <id>' until that file is refreshed). Returns True when done."""
-    import subprocess
-    admin = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "admin")
+    cache in activity_dir() makes daily runs a few calls), scripts/admin/user_activity_plot.py --all writes
+    activity/www/index.html, which publish() copies to `site` when given. Names: FAAB_OL_BOT_NAMES or
+    activity/cave_user_names.csv (copied from David's cave_user_names.py run; the edit key never comes here, so a new
+    account shows as 'user <id>' until that file is refreshed). Returns True when done."""
     import glob
-    misc = sorted(glob.glob(os.path.join(os.path.dirname(OUT), "..", "faab", "figures", "misc", "*_cave_user_names.csv")))
-    cands = [os.environ.get("FAAB_OL_BOT_NAMES"), os.path.join(ACTIVITY, "cave_user_names.csv")] + misc[-1:]
-    names = next((c for c in cands if c and os.path.exists(c)), os.path.join(ACTIVITY, "cave_user_names.csv"))
+    import subprocess
+    act = activity_dir()
+    www = os.path.join(act, "www")
+    admin = os.path.join(REPO_DIR, "scripts", "admin")
+    misc = sorted(glob.glob(os.path.join(REPO_DIR, "figures", "misc", "*_cave_user_names.csv")))
+    cands = [os.environ.get("FAAB_OL_BOT_NAMES"), os.path.join(act, "cave_user_names.csv")] + misc[-1:]
+    names = next((c for c in cands if c and os.path.exists(c)), os.path.join(act, "cave_user_names.csv"))
     nm = ["--names", names] if os.path.exists(names) else []
-    os.makedirs(WWW, exist_ok=True)
+    os.makedirs(www, exist_ok=True)
     steps = [("edit log", [sys.executable, os.path.join(admin, "user_activity_ops.py"), "--cache", "faab_ol_bot",
-                           "--out-dir", ACTIVITY] + nm),
+                           "--out-dir", act] + nm),
              ("page", [sys.executable, os.path.join(admin, "user_activity_plot.py"), "--all", "--ops",
-                       os.path.join(ACTIVITY, "user_activity_ops.csv"), "--out", os.path.join(WWW, "index.html")] + nm)]
+                       os.path.join(act, "user_activity_ops.csv"), "--out", os.path.join(www, "index.html")] + nm)]
     for what, cmd in steps:
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=2 * 3600)
@@ -582,22 +634,23 @@ def run_activity(log=print):
         log(f"time-spent page: {what} done; " + (out[-1] if out else ""))
     if not nm:
         log(f"time-spent page: no names file at {names} - people are shown as 'user <id>' (see the guide)")
-    return True
+    return publish(os.path.join(www, "index.html"), site, log) if site else True
 
 
 def host(bind, port, log=print):
-    """serve WWW (the time-spent page) over HTTP in a background thread; bind 127.0.0.1 (default) = this machine only,
-    reach it through an SSH tunnel (see the guide)"""
+    """serve activity/www (the time-spent page) over HTTP in a background thread; bind 127.0.0.1 (default) = this
+    machine only, reach it through an SSH tunnel (see the guide). Not needed with --site behind nginx"""
     import functools
     import http.server
     import threading
-    os.makedirs(WWW, exist_ok=True)
+    www = os.path.join(activity_dir(), "www")
+    os.makedirs(www, exist_ok=True)
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *args):  # keep the bot's screen quiet
             pass
-    srv = http.server.ThreadingHTTPServer((bind, port), functools.partial(Quiet, directory=WWW))
+    srv = http.server.ThreadingHTTPServer((bind, port), functools.partial(Quiet, directory=www))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    log(f"time-spent page served at http://{bind}:{port}/ (directory {WWW})")
+    log(f"time-spent page served at http://{bind}:{port}/ (directory {www})")
     return srv
 
 
@@ -993,6 +1046,11 @@ def serve(a):
         + (("posts to the channel" if settings()["channel"] else "posts to the owner only ('channel' switch off)")
            if a.post else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
         + ("; then the time-spent page" if a.activity else "") + f"); log {log_path}; stop with Ctrl+C")
+    if os.path.isdir(OLD_OUT) and not os.path.exists(state_path()):
+        log(f"NOTE: the bot's data now lives in {OUT}; {OLD_OUT} still holds the old data: stop the bot and move it "
+            f"(mv {OLD_OUT} {OUT}; see the guide, 'Where the bot keeps things')")
+    if a.activity and a.site:
+        log(f"time-spent page: published after each daily check to {a.site}/index.html")
     sm = listen(start, log) if a.listen else None
     try:
         while True:
@@ -1004,7 +1062,7 @@ def serve(a):
                 with check_lock:  # waits for a check on request to finish
                     ok, _ = run_check()
                 if a.activity and (ok or attempt >= len(waits)):  # once a day, after the check
-                    run_activity(log)
+                    run_activity(log, a.site)
                 if ok or attempt >= len(waits):
                     if not ok:
                         log("giving up for today")
@@ -1045,6 +1103,8 @@ def main():
     ap.add_argument("--host", action="store_true", help="serve the time-spent page over HTTP (with --serve)")
     ap.add_argument("--bind", default="127.0.0.1", help="address for --host (default 127.0.0.1 = this machine only)")
     ap.add_argument("--port", type=int, default=8765, help="port for --host (default 8765)")
+    ap.add_argument("--site", help="with --activity / --activity-now: publish the page as SITE/index.html for a web "
+                    "server (the folder must exist; make it after the server's password is in place)")
     ap.add_argument("--listen", action="store_true", help="answer DMs, @mentions and /faab-ol (with --serve; needs "
                     "SLACK_APP_TOKEN and FAAB_OL_BOT_OWNER)")
     ap.add_argument("--cell", help="write one cell's rows on the sheet to a file and print its path (the listener's "
@@ -1053,12 +1113,11 @@ def main():
     load_config()
     if a.activity_now:
         os.makedirs(OUT, exist_ok=True)
-        return None if run_activity() else sys.exit(1)
+        return None if run_activity(site=a.site) else sys.exit(1)
     if a.cell:
         if not (a.book or a.live) or not CELL_ID.fullmatch(a.cell):
             ap.error("--cell needs an 18-digit root id and --book BACKUP.xlsx or --live")
-        os.makedirs(OUT, exist_ok=True)
-        book = export_live(os.path.join(OUT, "live_cell.xlsx")) if a.live else a.book  # not the check's live.xlsx
+        book = export_live(cache_path("live_cell.xlsx")) if a.live else a.book  # not the check's live.xlsx
         source = "live sheet" if a.live else f"backup {os.path.basename(a.book)[:19]}"
         rows, note = scan(openpyxl.load_workbook(book)), ""
         pts = [x for x in rows if len(XYZ.findall(x["v"].get("xyz", ""))) == 3]
@@ -1067,7 +1126,7 @@ def main():
                 x["at"] = str(r)
         except Exception as e:
             note = f"\n(CAVE could not be reached ({type(e).__name__}), so only the sheet's own ids were compared.)"
-        path = os.path.join(OUT, f"{utc_stamp()}_cell.md")
+        path = cache_path(f"{utc_stamp()}_cell.md")
         open(path, "w", encoding="utf-8").write(cell_rows(rows, a.cell, source) + note + "\n")
         print(f"answer: {path}")  # the path only: the answer names people and root ids
         return None
@@ -1090,7 +1149,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     stamp, when = utc_stamp(), datetime.datetime.now(datetime.timezone.utc)
     if a.live:
-        book, source = export_live(os.path.join(OUT, "live.xlsx")), "live sheet"  # one copy, replaced each run
+        book, source = export_live(cache_path("live.xlsx")), "live sheet"  # one copy, replaced each run
     else:
         book, source = a.book, f"backup {os.path.basename(a.book)[:19]}"
     rows = scan(openpyxl.load_workbook(book))
@@ -1098,8 +1157,8 @@ def main():
     notes = []
     off = checks_off()
     issues = [i for i in check(rows, notes, off) if i["check"] not in off]  # off: not reported, not remembered
-    seen = set() if a.no_state or not os.path.exists(STATE) else set(json.load(open(STATE))["open"])
-    first = not a.no_state and not os.path.exists(STATE)
+    seen = set() if a.no_state or not os.path.exists(state_path()) else set(json.load(open(state_path()))["open"])
+    first = not a.no_state and not os.path.exists(state_path())
     keys = {i["key"] for i in issues}
     new_keys = keys if (first or a.no_state) else keys - seen
     st = settings()
@@ -1107,10 +1166,10 @@ def main():
         else None  # 'users' switch off: nobody else is @mentioned
     summary, details = compose(issues, new_keys, source, when, all_=a.all, max_lines=a.max_lines, people_map=pm,
                                notes=notes, off=off)
-    msg_path = os.path.join(OUT, f"{stamp}_message.md")
+    msg_path = report_path(stamp, "message.md")
     open(msg_path, "w", encoding="utf-8").write(summary + "\n\n---\n\n" + "\n\n---\n\n".join(details) + "\n")
     pd.DataFrame(issues, columns=["check", "cell", "tab", "who", "text", "key"]).assign(
-        new=lambda d: d.key.isin(new_keys)).to_csv(os.path.join(OUT, f"{stamp}_issues.tsv"), sep="\t", index=False)
+        new=lambda d: d.key.isin(new_keys)).to_csv(report_path(stamp, "issues.tsv"), sep="\t", index=False)
     print(summary)  # counts only: names and root ids are in the detail messages, never printed
     print(f"message: {msg_path} ({len(details)} detail message(s))")
     if a.post:
@@ -1125,8 +1184,8 @@ def main():
         else:
             print("nothing new: not posted")
     if not a.no_state and a.post:  # only a real post moves the 'already reported' line; dry runs leave it
-        json.dump({"updated": f"{when:%Y-%m-%d %H:%M} UTC", "open": sorted(keys)}, open(STATE, "w"), indent=1)
-        print(f"state: {len(keys)} open issues remembered in {STATE}")
+        json.dump({"updated": f"{when:%Y-%m-%d %H:%M} UTC", "open": sorted(keys)}, open(state_path(), "w"), indent=1)
+        print(f"state: {len(keys)} open issues remembered in {state_path()}")
 
 
 if __name__ == "__main__":

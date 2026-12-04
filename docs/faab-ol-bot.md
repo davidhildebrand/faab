@@ -20,7 +20,8 @@ What it reports (cells are named by full root ids and tab names, never row numbe
 | one photoreceptor listed in more than one PR group | on the PRs tab, the same cell is a member of two or more groups. A photoreceptor belongs to one group only. Every sheet update drops the extra rows when the sheet says where the cell belongs (a worked-on group, or a 'SECOND BUNDLE; moved to group X' / 'split from group X' note); what is left is usually one root holding several photoreceptors, a merge to split |
 
 Stale `root_id_curr` values are not reported, because every sheet update replaces them with the root at the xyz.
-Each issue is posted once. The bot remembers what it posted (`tmp/faab_ol_bot/state.json`) and lists only new issues;
+Each issue is posted once. The bot remembers what it posted (`state/state.json`, see "Where the bot keeps things"
+below) and lists only new issues;
 the summary line always counts all open ones.
 
 **How it runs.** Like banc-bot, it is a program that stays running inside `tmux` (or `screen`) on an always-on Ubuntu
@@ -51,7 +52,7 @@ cd /Users/davidh/Data/Vibe/FAAB
 venv/bin/python faab/scripts/bot/faab_ol_bot.py --book "$(ls -t faab/figures/sheets/*_Backup.xlsx | head -n 1)" --all --no-state
 ```
 
-The `$(ls -t …)` part picks the newest backup in `faab/figures/sheets`. It prints the summary and the path of the message file (`tmp/faab_ol_bot/<stamp>_message.md`), which shows exactly what
+The `$(ls -t …)` part picks the newest backup in `faab/figures/sheets`. It prints the summary and the path of the message file (`state/reports/<stamp>_message.md`, the `state` folder next to the `faab` repository), which shows exactly what
 would be posted. `--all` lists every open issue, and `--no-state` keeps test runs from touching the memory of what was
 posted.
 
@@ -279,7 +280,8 @@ python3 -m venv ~/faab-ol-bot/venv && ~/faab-ol-bot/venv/bin/python -m pip insta
 commands, DMs, and @mentions), `openpyxl`, `google-auth`, and `requests`. On a machine set up before 2026-12-04, run
 this line once more.)
 
-The code puts its scratch files in `~/faab-ol-bot/tmp` (the folder next to the repository), as on the Mac.
+The analysis code puts its scratch files in `~/faab-ol-bot/tmp` (next to the repository), as on the Mac, and the bot
+keeps its own data in `~/faab-ol-bot/state` ("Where the bot keeps things", below).
 
 **2. From the Mac: copy the credentials.** Make the private folders on the server:
 
@@ -341,7 +343,7 @@ and change the `GOOGLE_APPLICATION_CREDENTIALS` line to the server's home folder
 ~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --live
 ```
 
-The message lands in `~/faab-ol-bot/tmp/faab_ol_bot/`.
+The message lands in `~/faab-ol-bot/state/reports/`.
 
 The credentials on this machine are readable only by your account, but anyone with `sudo` there could read them. Use
 the view-only CAVE key only (as above), never the edit key.
@@ -385,10 +387,10 @@ tmux attach -t faab-ol-bot
 The same lines are kept in a log file, which you can read without attaching:
 
 ```bash
-tail -n 30 ~/faab-ol-bot/tmp/faab_ol_bot/serve.log
+tail -n 30 ~/faab-ol-bot/state/serve.log
 ```
 
-`serve.log` holds the current UTC day; at midnight UTC it moves to `~/faab-ol-bot/tmp/faab_ol_bot/logs/`, named
+`serve.log` holds the current UTC day; at midnight UTC it moves to `~/faab-ol-bot/state/logs/`, named
 after its first line's time (for example `20261204d221416tUTC_serve.log`). Old days are kept (about 10 KB each).
 
 To stop the bot: attach, then press **Ctrl+C**. Start it again with the same command (without `--run-now`); it will not
@@ -418,7 +420,7 @@ and add this line at the end, then save:
 
 - A failed check (for example CAVE or Google briefly down) is retried after 15, 30, and 60 minutes; after that it waits
   for the next day.
-- It never posts twice on one day, also not after a restart (`tmp/faab_ol_bot/last_run.txt`).
+- It never posts twice on one day, also not after a restart (`state/last_run.txt`).
 - A day with nothing new produces no post.
 - Once the Ubuntu bot is posting, do not also run `--post` from the Mac without `--no-state`: each machine keeps its
   own memory of what was posted, so both would post the same issues.
@@ -457,23 +459,25 @@ The next daily check uses it; no restart needed.
 ## Part 7 (optional): the proofreaders' time-spent page (10 minutes)
 
 The bot can rebuild the editing-time page (hours per person per day and week, by time of day, with a comparison table)
-every day after the check, for everyone who edited in the last 4 months, and serve it from the Ubuntu machine. Nothing
-is posted to Slack. The hours come from CAVE's edit log, so they are a lower bound: looking without editing is not
-counted. Per-person work hours are sensitive, so the page is only served to the machine itself; you open it through an
-SSH tunnel.
+every day after the check, for everyone who edited in the last 4 months, and publish it into a folder that nginx serves
+with a password. Nothing is posted to Slack. The hours come from CAVE's edit log, so they are a lower bound: looking
+without editing is not counted. Per-person work hours are sensitive, so the page must never be reachable without the
+password: set up the password first, check it, and only then make the folder the bot publishes into (the bot publishes
+only into a folder that already exists). Below, `SITE` is your site's web folder (for example
+`/webapps/example.org`), the page's folder is `SITE/faab_usercontrib`, and `YOUR-HOST` is the site's name.
 
 **Names.** The edit log has user ids. Looking up names needs your edit key, which never goes on the bot, so copy the
 names file from the Mac once (and again whenever new people join, after running `scripts/admin/cave_user_names.py`
 with your edit key there). On the Ubuntu machine, make the folder:
 
 ```bash
-mkdir -p ~/faab-ol-bot/tmp/faab_ol_bot/activity
+mkdir -p ~/faab-ol-bot/state/activity
 ```
 
 On the Mac, copy the newest names file (with your Ubuntu user and host name):
 
 ```bash
-scp "$(ls -t ~/Data/Vibe/FAAB/faab/figures/misc/*_cave_user_names.csv | head -n 1)" USER@UBUNTU:faab-ol-bot/tmp/faab_ol_bot/activity/cave_user_names.csv
+scp "$(ls -t ~/Data/Vibe/FAAB/faab/figures/misc/*_cave_user_names.csv | head -n 1)" USER@UBUNTU:faab-ol-bot/state/activity/cave_user_names.csv
 ```
 
 Without it, people show up as `user <id>`.
@@ -486,66 +490,46 @@ first run is quick too. A refresh by hand on the Mac (`scripts/admin/user_activi
 and `faab_ol_bot_ops_scanned.txt`, so copy them under those names (with your run stamp and Ubuntu login):
 
 ```bash
-scp ~/Data/Vibe/FAAB/tmp/RUN_ops_raw.parquet USER@UBUNTU:faab-ol-bot/tmp/faab_ol_bot/activity/faab_ol_bot_ops_raw.parquet
+scp ~/Data/Vibe/FAAB/tmp/RUN_ops_raw.parquet USER@UBUNTU:faab-ol-bot/state/activity/faab_ol_bot_ops_raw.parquet
 ```
 
 ```bash
-scp ~/Data/Vibe/FAAB/tmp/RUN_ops_scanned.txt USER@UBUNTU:faab-ol-bot/tmp/faab_ol_bot/activity/faab_ol_bot_ops_scanned.txt
+scp ~/Data/Vibe/FAAB/tmp/RUN_ops_scanned.txt USER@UBUNTU:faab-ol-bot/state/activity/faab_ol_bot_ops_scanned.txt
 ```
 
 Only do this before the bot's first build. Once it is running, it keeps its own cache, so don't overwrite it.
 
-**First build.** On the Ubuntu machine, build the page once:
-
-```bash
-~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --activity-now
-```
-
-**Daily, and served.** Add `--activity --host` to the command that runs in tmux (Part 5) and to the `@reboot` line:
-
-```bash
-~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull --listen --activity --host
-```
-
-The bot prints `time-spent page served at http://127.0.0.1:8765/` and, after each daily check, `time-spent page: page
-done`.
-
-**Opening it.** On the Ubuntu machine itself, open `http://127.0.0.1:8765/` in a browser. From the Mac, open a tunnel
-(leave this running in a terminal; Ctrl+C closes it):
-
-```bash
-ssh -N -L 8765:127.0.0.1:8765 USER@UBUNTU
-```
-
-then open `http://localhost:8765/` in the Mac's browser. Leave `--bind` at its default (127.0.0.1): with
-`--bind 0.0.0.0` anyone who can reach the machine on the network could read everyone's hours.
-
-**Behind nginx, with a password (instead of the tunnel).** If the machine already runs nginx with HTTPS, nginx can
-pass one path to the bot's page, and the bot keeps listening on 127.0.0.1 only. The page is a single self-contained
-file, so nothing else needs serving. Make a password file (it asks for the password; `-c` creates the file, leave it
-out when you add a second person):
+**1. The password (before anything else).** Install the tool and make a password file (it asks for the password; `-c`
+creates the file, leave it out when you add a second person):
 
 ```bash
 sudo apt install -y apache2-utils
 ```
 
 ```bash
-sudo htpasswd -c /etc/nginx/faab-time.htpasswd david
+sudo htpasswd -c /etc/nginx/faab_usercontrib.htpasswd david
 ```
 
-Add this inside the `server { ... }` block that has `listen 443 ssl` (in `/etc/nginx/sites-available/`, the file
-your site uses):
+**2. nginx.** Add these two blocks inside the `server { ... }` block of your site that has `listen 443 ssl` (in
+`/etc/nginx/sites-available/`), with your site's web folder in the `alias` line:
 
 ```nginx
-location /faab-time/ {
-    auth_basic "FAAB time-spent page";
-    auth_basic_user_file /etc/nginx/faab-time.htpasswd;
+location = /faab_usercontrib {
+    return 301 /faab_usercontrib/;
+}
+
+location ^~ /faab_usercontrib/ {
+    alias SITE/faab_usercontrib/;
+    index index.html;
+    auth_basic "FAAB proofreader time";
+    auth_basic_user_file /etc/nginx/faab_usercontrib.htpasswd;
     add_header Cache-Control "no-store";
-    proxy_pass http://127.0.0.1:8765/;
+    add_header X-Robots-Tag "noindex, nofollow";
 }
 ```
 
-Check the configuration, then reload nginx:
+The `^~` matters: it stops any other rule of the site (for example one for all `.html` files) from serving the page
+without the password. Check the configuration, then reload nginx:
 
 ```bash
 sudo nginx -t
@@ -555,23 +539,85 @@ sudo nginx -t
 sudo nginx -s reload
 ```
 
-The page is then at `https://YOUR-HOST/faab-time/` (user name and password from the file). Keep it on HTTPS only:
-the password travels with every request. For more safety, add `allow <your network>/24;` and `deny all;` lines to the
-block. When the bot is not running, nginx answers `502 Bad Gateway`.
+**3. Check the password works**, before the page exists. This must print `HTTP/2 401` (or `HTTP/1.1 401`):
+
+```bash
+curl -sI https://YOUR-HOST/faab_usercontrib/ | head -n 1
+```
+
+**4. Make the page's folder**, owned by you so the bot can write it (nginx only needs to read it):
+
+```bash
+mkdir SITE/faab_usercontrib
+```
+
+If that says "Permission denied", make it with sudo and give it to yourself (`USER` = your login):
+
+```bash
+sudo mkdir SITE/faab_usercontrib && sudo chown USER: SITE/faab_usercontrib
+```
+
+**5. First build**, published into the folder:
+
+```bash
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --activity-now --site SITE/faab_usercontrib
+```
+
+It ends with `time-spent page: published to SITE/faab_usercontrib/index.html`. Open
+`https://YOUR-HOST/faab_usercontrib/`: the browser asks for the user name and password, then shows the page. Keep it
+on HTTPS only: the password travels with every request. For more safety, add `allow <your network>/24;` and
+`deny all;` lines to the `^~` block.
+
+**6. Daily.** Add `--activity --site SITE/faab_usercontrib` to the command that runs in tmux (Part 5) and to the
+`@reboot` line:
+
+```bash
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --serve --post --pull --listen --activity --site SITE/faab_usercontrib
+```
+
+After each daily check the bot reads the new edits, rebuilds the page, and replaces `index.html` (all at once, so
+nginx never hands out half a page). If the folder is missing, it publishes nothing and says so in its log.
+
+**Without nginx.** `--activity --host` (instead of `--site`) serves the page from the bot itself at
+`http://127.0.0.1:8765/`, for this machine only; from the Mac, open a tunnel (`ssh -N -L 8765:127.0.0.1:8765
+USER@UBUNTU`, Ctrl+C closes it) and then `http://localhost:8765/`. Leave `--bind` at its default (127.0.0.1).
 
 ---
 
+## Where the bot keeps things
+
+The secrets (the tokens) stay in `~/.config/faab-ol-bot/env`, readable only by you. Everything else is in one folder
+next to the code, `~/faab-ol-bot/state`:
+
+| in `~/faab-ol-bot/state` | what it is |
+|---|---|
+| `settings.json` | the owner's switches: `channel`, `users`, and the checks turned off (Part 8) |
+| `state.json` | the issues already posted, so each is posted once |
+| `last_run.txt` | the day of the last daily check, so a restart does not post twice |
+| `serve.log`, `logs/` | today's log, and one file per earlier day |
+| `reports/` | each check's message (`<stamp>_message.md`) and all its open issues (`<stamp>_issues.tsv`) |
+| `activity/` | the time-spent page: the edit-log cache, its tables, the names file, the page itself |
+| `cache/` | throwaway: the downloaded sheet, `cell` answers |
+
+Until 2026-12-04 this was `~/faab-ol-bot/tmp/faab_ol_bot`. If the bot's log says that folder still holds the old
+data, stop the bot (Part 5), move it, and start the bot again:
+
+```bash
+mv ~/faab-ol-bot/tmp/faab_ol_bot ~/faab-ol-bot/state
+```
+
+(`FAAB_OL_BOT_HOME=/some/folder` in the environment puts the folder elsewhere.)
+
 ## Day-to-day
 
-- Each check writes `tmp/faab_ol_bot/<stamp>_message.md` (the text) and `<stamp>_issues.tsv` (all open issues) on the
-  Ubuntu machine.
+- Each check writes `state/reports/<stamp>_message.md` (the text) and `<stamp>_issues.tsv` (all open issues).
 - To post the full list again (for example after a sheet update), run once by hand with `--all`:
 
 ```bash
 ~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --live --post --all
 ```
 
-- To start over, so that the next post lists every open issue as new, move `~/faab-ol-bot/tmp/faab_ol_bot/state.json`
+- To start over, so that the next post lists every open issue as new, move `~/faab-ol-bot/state/state.json`
   somewhere else.
 
 ## Part 8: commands, DMs, and @mentions
@@ -592,7 +638,7 @@ Send the bot a direct message (or type `/faab-ol ...` anywhere, or @mention it):
 | `help` | the list of commands |
 
 Only the owner (`FAAB_OL_BOT_OWNER`, Part 2) can change the switches; anyone else is told so. They are kept in
-`~/faab-ol-bot/tmp/faab_ol_bot/settings.json` and hold at once, without a restart:
+`~/faab-ol-bot/state/settings.json` and hold at once, without a restart:
 
 | owner command | what it does |
 |---|---|
