@@ -166,7 +166,9 @@ def twin_annotation(anns):
             best = a
             continue
         k, back = ANN.kind(a, best), ANN.kind(best, a)
-        if k == "finer" or back in ("short form", "coarser"):
+        if k == "no type":  # a note ('not found', '?') never replaces an annotation
+            continue
+        if k == "finer" or back in ("short form", "coarser", "no type"):
             best = a
         elif back == "finer" or k in ("short form", "coarser", "same"):
             continue

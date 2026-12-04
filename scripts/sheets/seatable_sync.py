@@ -375,7 +375,7 @@ def main():
                 k = AN.kind(cur_ann, label)
                 if k in AN.SHOW_SEATABLE:
                     B.put(tab, r, cols["annotation"], label, f"SeaTable annotation ({AN.SHOW_SEATABLE[k]})")
-                elif k not in ("same", "no label"):
+                elif k not in ("same", "no label", "no type"):  # a note ('not found', '?') is not compared
                     ann_diffs.append(dict(tab=tab, row=r, root_id_curr=s(wb[tab].cell(r, cols["root_id_curr"]).value) or curr,
                                           xyz=v.get("xyz", ""), annotation=cur_ann,
                                           seatable_label=label, kind=k, proofreader=v.get("proofreader", ""),

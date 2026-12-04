@@ -61,33 +61,59 @@ posted.
 
 1. Open https://api.slack.com/apps and click **Create New App**, then **Paste a manifest** (under **From scratch**).
 2. Pick the workspace where the proofreaders are when asked. Paste the manifest below in place of the example text
-   (choose YAML if there is a JSON/YAML switch), click through, check that the summary lists one bot scope,
-   `chat:write`, and click **Create**. That is the only scope the bot needs.
+   (choose YAML if there is a JSON/YAML switch), click through, check the summary, and click **Create**. The summary
+   should list four bot scopes (`chat:write` to post, `commands` for the `/faab-ol` command, `app_mentions:read` and
+   `im:history` to read @mentions of the bot and direct messages to it), two events (`app_mention`, `message.im`), and
+   Socket Mode. Socket Mode lets the bot receive commands over a connection it opens itself, so the Ubuntu machine
+   needs no open ports or public address. An app that already exists: **App Manifest** in the left menu, paste, **Save
+   Changes**, then reinstall it when Slack asks (the new scopes need it).
 
 ```yaml
 display_information:
   name: faab-ol-bot
-  description: Daily checks of the FAAB optic-lobe tracking sheet
+  description: Automatic progress and error checker for the FAAB optic lobe team
 features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
   bot_user:
     display_name: faab-ol-bot
     always_online: false
+  slash_commands:
+    - command: /faab-ol
+      description: Run the sheet check now, or show one cell's rows
+      usage_hint: "check | cell ROOT_ID | help"
+      should_escape: false
 oauth_config:
   scopes:
     bot:
       - chat:write
+      - commands
+      - app_mentions:read
+      - im:history
 settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.im
   org_deploy_enabled: false
-  socket_mode_enabled: false
+  socket_mode_enabled: true
   token_rotation_enabled: false
 ```
 
 3. Without a manifest (**Pick features** instead): name the app `faab-ol-bot`, pick the workspace, then in
-   **OAuth & Permissions**, **Scopes**, **Bot Token Scopes**, click **Add an OAuth Scope** and add `chat:write`.
+   **OAuth & Permissions**, **Scopes**, **Bot Token Scopes**, click **Add an OAuth Scope** and add the four scopes
+   above; turn on **Socket Mode**; under **Event Subscriptions**, **Subscribe to bot events**, add `app_mention` and
+   `message.im`; under **Slash Commands** create `/faab-ol`; under **App Home**, turn on the **Messages Tab** and tick
+   "Allow users to send Slash commands and messages from the messages tab".
 4. Optional, under **Basic Information**, **Display Information**: an icon.
 5. Back in **OAuth & Permissions**, click **Install to Workspace** and **Allow**. If your workspace needs an admin to
    approve apps, Slack sends the request to the admin and the install finishes once they approve.
 6. Copy the **Bot User OAuth Token**. It starts with `xoxb-`. Treat it like a password.
+6b. For commands, DMs, and @mentions: under **Basic Information**, **App-Level Tokens**, click **Generate Token and
+   Scopes**, name it `socket`, add the scope `connections:write`, and click **Generate**. Copy the token (it starts with
+   `xapp-`). Treat it like a password too. The daily posts work without it; the bot only needs it to answer.
 7. In Slack, pick the channel for the reports. I suggest starting with a private test channel (for example
    `#faab-ol-bot-test`), then switching to the proofreaders' channel once the messages look right. In the channel,
    type `/invite @faab-ol-bot`.
@@ -106,11 +132,12 @@ Create the file, make it readable only by you, and open it in TextEdit:
 touch ~/.config/faab-ol-bot/env && chmod 600 ~/.config/faab-ol-bot/env && open -e ~/.config/faab-ol-bot/env
 ```
 
-Put these two lines in it (with your values), save, and close:
+Put these lines in it (with your values), save, and close. The third is for commands, DMs, and @mentions:
 
 ```text
 SLACK_BOT_TOKEN=xoxb-your-token
 FAAB_OL_BOT_CHANNEL=C0123456789
+SLACK_APP_TOKEN=xapp-your-token
 ```
 
 A first real post to the test channel, from a backup (the summary goes to the channel, the details into its thread):
@@ -504,6 +531,7 @@ block. When the bot is not running, nginx answers `502 Bad Gateway`.
 
 banc-bot answers messages instantly because it holds an open connection to Slack ("Socket Mode"; no public address
 needed). The same running process can do that here, for example a direct message `check` to run the checks now, or
-`check 648518347606609544` to see one cell's rows. That needs the `slack_bolt` package and, in the Slack app, Socket
-Mode turned on (an app-level token with `connections:write`) and the `message.im` and `app_mention` events. The daily
-check stays as it is.
+`check 648518347606609544` to see one cell's rows. The Slack app side is ready (the Part 2 manifest: Socket Mode, the
+`/faab-ol` command, the `message.im` and `app_mention` events, and the `xapp-` token as `SLACK_APP_TOKEN`); the
+listener in the bot (the `slack_bolt` package) is not written yet. Until it is, `/faab-ol` answers with a Slack error
+and DMs and @mentions go unanswered. The daily check stays as it is.
