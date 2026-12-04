@@ -551,17 +551,18 @@ sudo nginx -s reload
 curl -sI https://YOUR-HOST/faab_usercontrib/ | head -n 1
 ```
 
-**4. Make the page's folder**, owned by you so the bot can write it, and open for nginx to read (nginx runs as
-`www-data`; a folder only you can open gives `403 Forbidden`):
+**4. Make the page's folder**, owned by you so the bot can write it, and enterable by nginx (nginx runs as
+`www-data`; with the usual Ubuntu umask a new folder is `drwxr-x---`, which gives `403 Forbidden`; `751` lets others
+enter and open `index.html` by name, but not list the folder):
 
 ```bash
-mkdir SITE/faab_usercontrib && chmod 755 SITE/faab_usercontrib
+mkdir SITE/faab_usercontrib && chmod 751 SITE/faab_usercontrib
 ```
 
 If that says "Permission denied", make it with sudo and give it to yourself (`USER` = your login):
 
 ```bash
-sudo mkdir SITE/faab_usercontrib && sudo chown USER: SITE/faab_usercontrib && sudo chmod 755 SITE/faab_usercontrib
+sudo mkdir SITE/faab_usercontrib && sudo chown USER: SITE/faab_usercontrib && sudo chmod 751 SITE/faab_usercontrib
 ```
 
 If the page still gives `403 Forbidden`, `sudo tail -n 5 /var/log/nginx/error.log` says why, and

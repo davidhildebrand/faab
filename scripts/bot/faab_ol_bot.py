@@ -608,10 +608,11 @@ def publish(page, site, log=print):
         web_group = grp.getgrgid(st.st_gid).gr_name in ("www-data", "nginx")
     except KeyError:
         web_group = False
-    if (st.st_mode & 0o005) != 0o005 and not (web_group and (st.st_mode & 0o050) == 0o050):
-        # 2026-12-04: a folder made with a strict umask (drwx------) gave nginx's www-data user 403 Forbidden
-        log(f"time-spent page: WARNING: the web server may not be able to open {site} "
-            f"(permissions {oct(st.st_mode & 0o777)}): chmod 755 {site}")
+    if not (st.st_mode & 0o001) and not (web_group and st.st_mode & 0o010):
+        # 2026-12-04: a folder made with the umask 027 (drwxr-x---) gave nginx's www-data user 403 Forbidden. To open
+        # index.html by name the server only needs to enter the folder (x), not list it: 751 like its parent works
+        log(f"time-spent page: WARNING: the web server cannot enter {site} (permissions "
+            f"{oct(st.st_mode & 0o777)}), so it answers 403 Forbidden: chmod 751 {site}")
     return True
 
 
