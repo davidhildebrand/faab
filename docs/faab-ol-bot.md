@@ -59,12 +59,32 @@ posted.
 
 ## Part 2: create the Slack app (10 minutes)
 
-1. Open https://api.slack.com/apps and click **Create New App**, then **From scratch**.
-2. App name: `faab-ol-bot`. Pick the workspace where the proofreaders are. Click **Create App**.
-3. In the left menu, open **OAuth & Permissions**. Under **Scopes**, **Bot Token Scopes**, click **Add an OAuth Scope**
-   and add `chat:write`. That is the only scope the bot needs.
-4. Optional, under **Basic Information**, **Display Information**: an icon and a short description, for example
-   "Daily checks of the FAAB optic-lobe tracking sheet".
+1. Open https://api.slack.com/apps and click **Create New App**, then **Paste a manifest** (under **From scratch**).
+2. Pick the workspace where the proofreaders are when asked. Paste the manifest below in place of the example text
+   (choose YAML if there is a JSON/YAML switch), click through, check that the summary lists one bot scope,
+   `chat:write`, and click **Create**. That is the only scope the bot needs.
+
+```yaml
+display_information:
+  name: faab-ol-bot
+  description: Daily checks of the FAAB optic-lobe tracking sheet
+features:
+  bot_user:
+    display_name: faab-ol-bot
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+3. Without a manifest (**Pick features** instead): name the app `faab-ol-bot`, pick the workspace, then in
+   **OAuth & Permissions**, **Scopes**, **Bot Token Scopes**, click **Add an OAuth Scope** and add `chat:write`.
+4. Optional, under **Basic Information**, **Display Information**: an icon.
 5. Back in **OAuth & Permissions**, click **Install to Workspace** and **Allow**. If your workspace needs an admin to
    approve apps, Slack sends the request to the admin and the install finishes once they approve.
 6. Copy the **Bot User OAuth Token**. It starts with `xoxb-`. Treat it like a password.
@@ -384,13 +404,22 @@ scp "$(ls -t ~/Data/Vibe/FAAB/faab/figures/misc/*_cave_user_names.csv | head -n 
 
 Without it, people show up as `user <id>`.
 
-**Skip the slow first read (optional).** The first build reads 4 months of the edit log (about 300 CAVE calls at the
-2-second rate limit, 10 to 15 minutes); building the page itself takes seconds, and later runs only read the new
-edits. If the Mac has built the page already, copy its cache over and the Ubuntu machine's first run is quick too:
+**Skip the slow first read (optional).** The first build reads 4 months of the edit log (about 300 CAVE calls, 5
+seconds apart to stay light on CAVE, so roughly half an hour); building the page itself takes seconds, and later runs
+only read the new edits. If the Mac has read the edit log already, copy its newest cache over and the Ubuntu machine's
+first run is quick too. A refresh by hand on the Mac (`scripts/admin/user_activity_ops.py`) leaves the cache as
+`tmp/<run>_ops_raw.parquet` and `tmp/<run>_ops_scanned.txt`, and the bot wants the names `faab_ol_bot_ops_raw.parquet`
+and `faab_ol_bot_ops_scanned.txt`, so copy them under those names (with your run stamp and Ubuntu login):
 
 ```bash
-scp ~/Data/Vibe/FAAB/tmp/faab_ol_bot/activity/faab_ol_bot_ops_raw.parquet ~/Data/Vibe/FAAB/tmp/faab_ol_bot/activity/faab_ol_bot_ops_scanned.txt USER@UBUNTU:faab-ol-bot/tmp/faab_ol_bot/activity/
+scp ~/Data/Vibe/FAAB/tmp/RUN_ops_raw.parquet USER@UBUNTU:faab-ol-bot/tmp/faab_ol_bot/activity/faab_ol_bot_ops_raw.parquet
 ```
+
+```bash
+scp ~/Data/Vibe/FAAB/tmp/RUN_ops_scanned.txt USER@UBUNTU:faab-ol-bot/tmp/faab_ol_bot/activity/faab_ol_bot_ops_scanned.txt
+```
+
+Only do this before the bot's first build. Once it is running, it keeps its own cache, so don't overwrite it.
 
 **First build.** On the Ubuntu machine, build the page once:
 
