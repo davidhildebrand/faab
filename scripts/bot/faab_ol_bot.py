@@ -51,22 +51,24 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
                                   (without it, seaserpent's own SEATABLE_TOKEN is tried, still opened read-only)
   FAAB_SEATABLE_SERVER            optional, default https://flytable.mrc-lmb.cam.ac.uk/
   SLACK_APP_TOKEN                 xapp-... app-level token (scope connections:write)          needed for --listen
-  FAAB_OL_BOT_ONLY                optional, a Slack member id U...: solo mode, the bot writes to this person only
-  FAAB_OL_BOT_ADMINS              member ids (comma-separated) the listener answers when not in solo mode
-  FAAB_OL_BOT_OWNER               the one member id who may turn checks off and on (default: FAAB_OL_BOT_ONLY)
+  FAAB_OL_BOT_OWNER               the owner's Slack member id U...: the one person who may change the bot's switches,
+                                  and who gets its output when they are off (FAAB_OL_BOT_ONLY, the earlier name, counts)
+  FAAB_OL_BOT_ADMINS              optional member ids (comma-separated): with the 'users' switch on, only they are
+                                  answered (not set: anyone in the workspace)
 Printed output is counts only (no names, no root ids).
-Solo mode (FAAB_OL_BOT_ONLY; David 2026-12-04: "at first, I want the bot to only report to me and not write to other
-users"): slack() sends nothing but chat.postMessage into that person's DM with the bot (the daily post too, instead of
-FAAB_OL_BOT_CHANNEL) and removes @mentions of anyone else; any other call is refused unsent. Delete the line to post to
-the channel again: each daily check reads the config file afresh; the listener reads it when the bot starts.
+The owner's switches (tmp/faab_ol_bot/settings.json, set by DM; David 2026-12-04: "an owner-configurable flag for
+whether sending output to other users and/or the channel should be on or off", replacing the solo mode of the same
+day): 'channel' = the daily report goes to FAAB_OL_BOT_CHANNEL (off: to the owner's DM); 'users' = the bot answers
+other people and @mentions them in reports (off: it writes to the owner only). Both start off. slack() checks them
+before anything leaves the machine and refuses (unsent) any message to a destination that is off, and anything posted
+anywhere but the owner's DM, the bot's channel, or a person. Also 'checks_off': checks left out of every report
+(named as off in the summary, not remembered as posted).
 Listener (--listen with --serve; David 2026-12-04): Socket Mode, so no open port, receives direct messages to the bot,
 @mentions and /faab-ol. Commands: check (every open issue now, new = not in the last daily post; at most once per 10
 minutes; the daily post's memory is not changed), cell ROOT_ID (the sheet's rows of one cell, also rows whose xyz is
-on it now: one CAVE call, >= 10 s apart), status, checks, off NAME / on NAME (only FAAB_OL_BOT_OWNER: a check turned off
-is left out of every report, named as off in the summary, and not remembered as posted; tmp/faab_ol_bot/checks_off.json),
-help.
-Only FAAB_OL_BOT_ONLY (solo) or FAAB_OL_BOT_ADMINS are answered, always by direct message, never in a channel; anyone
-else gets no answer at all. Needs the slack_sdk package (pip install -e 'faab[bot]').
+on it now: one CAVE call, >= 10 s apart), status, checks, settings, help; the owner only: off NAME / on NAME (a check),
+channel on|off, users on|off. Answers always go by direct message, never into a channel; whoever the bot does not
+answer now (may_use) gets no answer at all. Needs the slack_sdk package (pip install -e 'faab[bot]').
 Persistent mode (--serve, David 2026-11-15: run inside screen / tmux on the Ubuntu machine, like banc-bot): the process
 stays up and runs the check every day at --at (UTC, default 06:30 = the quietest hour of the CAVE edit log), each run
 in a fresh subprocess (so code updated with --pull, git pull --ff-only before each run, is used without a restart). A
@@ -149,7 +151,7 @@ def load_config():
 
 def child_env():
     """the environment for a check run as a subprocess, without the values taken from CONFIG, so the child reads the
-    file afresh (2026-12-04: a changed channel, or solo mode switched off, reached the daily check only after a
+    file afresh (2026-12-04: a changed channel or owner reached the daily check only after a
     restart, because the inherited values won)"""
     return {k: v for k, v in os.environ.items() if k not in LOADED}
 
@@ -270,17 +272,35 @@ def seatable_cells(c, t):
     return roots, f"{len(recs)} SeaTable rows read"
 
 
-def checks_off_path():
-    return os.path.join(OUT, "checks_off.json")
+def settings_path():
+    return os.path.join(OUT, "settings.json")
+
+
+def settings():
+    """the owner's switches, set with the listener's commands and kept in tmp/faab_ol_bot/settings.json (read afresh at
+    every use, so a change holds at once, also for the check subprocesses). David 2026-12-04: "an owner-configurable
+    flag for whether sending output to other users and/or the channel should be on or off" and "turn on and off
+    certain checks at my command (but not other users)".
+      channel     the daily report goes to FAAB_OL_BOT_CHANNEL; off = to the owner's DM instead
+      users       the bot writes to people other than the owner: answers their commands, @mentions them in reports
+      checks_off  {check: {'since', 'by'}}: checks left out of every report
+      since       {'channel' / 'users': when last switched}
+    Both output switches are off until the owner turns them on."""
+    p = settings_path()
+    d = json.load(open(p)) if os.path.exists(p) else {}
+    return {"channel": bool(d.get("channel")), "users": bool(d.get("users")),
+            "checks_off": {k: v for k, v in (d.get("checks_off") or {}).items() if k in TITLES},
+            "since": d.get("since") or {}}
+
+
+def save_settings(d):
+    tmp = settings_path() + ".tmp"
+    json.dump(d, open(tmp, "w"), indent=1)
+    os.replace(tmp, settings_path())
 
 
 def checks_off():
-    """{check: {'since': 'YYYY-MM-DD HH:MM UTC', 'by': member id}} for the checks turned off with the listener's 'off'
-    command (David 2026-12-04: "turn on and off certain checks at my command (but not other users)"). Kept in
-    tmp/faab_ol_bot/checks_off.json, read afresh by every check"""
-    p = checks_off_path()
-    d = json.load(open(p)) if os.path.exists(p) else {}
-    return {k: v for k, v in d.items() if k in TITLES}
+    return settings()["checks_off"]
 
 
 def find_check(arg):
@@ -468,36 +488,52 @@ def compose(issues, new_keys, source, when, all_=False, max_lines=40, people_map
 
 
 class SlackError(RuntimeError):
-    """a Slack call that Slack refused, or that solo mode did not send"""
+    """a Slack call that Slack refused, or that the owner's output switches did not let out"""
 
 
-SOLO_DM = set()  # solo mode: ids (D...) of that person's direct-message conversation with the bot, learned from Slack
+OWNER_DM = set()  # ids (D...) of the owner's direct-message conversation with the bot, learned from Slack
 MENTION = re.compile(r"<!(?:channel|here|everyone|subteam\^[^>]*)>|<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
 
 
-def solo():
-    """FAAB_OL_BOT_ONLY: the one Slack member the bot writes to in solo mode, else ''"""
-    return os.environ.get("FAAB_OL_BOT_ONLY", "").strip()
+def owner():
+    """the bot's owner, the one member who may change its switches and who always gets its output:
+    FAAB_OL_BOT_OWNER (FAAB_OL_BOT_ONLY, the name used before 2026-12-04, still counts)"""
+    return (os.environ.get("FAAB_OL_BOT_OWNER", "") or os.environ.get("FAAB_OL_BOT_ONLY", "")).strip()
+
+
+def destination(channel):
+    """'owner' (the owner's DM), 'channel' (FAAB_OL_BOT_CHANNEL), 'users' (another person: a member id or their DM)
+    or None (any other channel: never)"""
+    ch, own = str(channel or ""), owner()
+    if ch and (ch == own or ch in OWNER_DM):
+        return "owner"
+    if ch and ch == os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip():
+        return "channel"
+    return "users" if ch[:1] in ("U", "W", "D") else None
 
 
 def slack(method, **payload):
-    """one Slack Web API call as the bot; SlackError when Slack says no. Solo mode (FAAB_OL_BOT_ONLY): only
-    chat.postMessage into that person's DM with the bot (their member id as channel, or the DM's own id), with every
-    @mention of someone else and @channel / @here removed; anything else raises SlackError and nothing is sent."""
+    """one Slack Web API call as the bot; SlackError when Slack says no. The owner's switches (settings()) are
+    checked here, before anything leaves the machine: only chat.postMessage; the owner's DM always; the channel only
+    with 'channel' on; anyone else only with 'users' on; no other channel ever. With 'users' off, @mentions of anyone
+    but the owner are removed; @channel / @here always are. A refused call raises SlackError and sends nothing."""
     import requests
-    only = solo()
-    if only:
-        if method != "chat.postMessage" or payload.get("channel") not in {only} | SOLO_DM:
-            raise SlackError(f"solo mode: {method} to {payload.get('channel')} not sent (writes only to FAAB_OL_BOT_ONLY)")
-        payload["text"] = MENTION.sub(lambda m: m.group(0) if m.group(1) == only else "", payload.get("text", ""))
+    where, st = destination(payload.get("channel")), settings()
+    if method != "chat.postMessage" or where is None or (where != "owner" and not st[where]):
+        raise SlackError(f"not sent: {method} to {payload.get('channel')} ("
+                         + (f"the owner's '{where}' switch is off" if where in ("channel", "users")
+                            else "not the bot's channel, the owner, or a person") + ")")
+    own = owner()
+    payload["text"] = MENTION.sub(lambda m: m.group(0) if m.group(1) and (st["users"] or m.group(1) == own) else "",
+                                  payload.get("text", ""))
     r = requests.post(f"https://slack.com/api/{method}", timeout=30, data=json.dumps(payload),
                       headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}",
                                "Content-Type": "application/json; charset=utf-8"})
     d = r.json()
     if not d.get("ok"):
         raise SlackError(f"Slack {method} failed: {d.get('error')}")
-    if only and payload.get("channel") == only and d.get("channel"):
-        SOLO_DM.add(d["channel"])
+    if where == "owner" and d.get("channel"):
+        OWNER_DM.add(d["channel"])
     return d
 
 
@@ -576,14 +612,43 @@ HELP = ("*faab-ol-bot* reads the FAAB optic-lobe tracking sheet; it never edits 
         "• `cell 648518347606609544`, or just the root id, or the id and `?`: that cell's rows on the sheet\n"
         "• `status`: when the sheet was last checked and when it is checked next\n"
         "• `checks`: the list of checks, and which are turned off\n"
-        "• `off NAME` / `on NAME` (a name or number from `checks`): turn a check off or back on, for every report "
-        "(only the bot's owner can)\n"
+        "• `settings`: where the bot's output goes (channel, other people) and which checks are off\n"
+        "Only the bot's owner can change its switches:\n"
+        "• `off NAME` / `on NAME` (a name or number from `checks`): turn a check off or back on, for every report\n"
+        "• `channel on` / `channel off`: the daily report goes to the channel, or to the owner only\n"
+        "• `users on` / `users off`: the bot answers other people and @mentions them in reports, or writes to the "
+        "owner only\n"
         "• `help`: this list")
 
 
-def owner():
-    """the one member who may turn checks off and on: FAAB_OL_BOT_OWNER, else the solo-mode member"""
-    return os.environ.get("FAAB_OL_BOT_OWNER", "").strip() or solo()
+def settings_text():
+    st, ch = settings(), os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip()
+    since = lambda k: f" (since {st['since'][k]})" if st["since"].get(k) else ""
+    off = st["checks_off"]
+    return ("*Settings* (only the bot's owner can change them)\n"
+            + "• `channel` *" + ("on" if st["channel"] else "off") + "*" + since("channel") + ": the daily report goes "
+            + ((f"to <#{ch}>" if ch else "to the channel (none set: FAAB_OL_BOT_CHANNEL)") if st["channel"]
+               else "to the owner only") + "\n"
+            + "• `users` *" + ("on" if st["users"] else "off") + "*" + since("users") + ": "
+            + ("the bot answers other people and @mentions them in reports" if st["users"]
+               else "the bot writes to the owner only") + "\n"
+            + "• checks off: " + (", ".join(f"`{k}`" for k in off) if off else "none"))
+
+
+def switch_output(user, what, state, now):
+    """'channel on|off' / 'users on|off' from the listener: (answer text, changed); only owner() may"""
+    if not owner() or user != owner():
+        return "Only the bot's owner can change where the bot's output goes.", False
+    st = settings()
+    on = state == "on"
+    if what == "channel" and on and not os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip():
+        return "No channel is set: add FAAB_OL_BOT_CHANNEL (the channel's C... id) to the env file first.", False
+    if st[what] == on:
+        return f"`{what}` is already {state}.\n" + settings_text(), False
+    st[what] = on
+    st["since"][what] = f"{now:%Y-%m-%d %H:%M} UTC"
+    save_settings(st)
+    return f"Turned `{what}` {state}.\n" + settings_text(), True
 
 
 def checks_text():
@@ -597,22 +662,21 @@ def checks_text():
 
 def switch_check(user, cmd, arg, now):
     """'on' / 'off' from the listener: (answer text, changed). Only owner() may; the change is written to
-    checks_off.json and holds for every report from the next check on"""
+    settings.json and holds for every report from the next check on"""
     if not owner() or user != owner():
         return "Only the bot's owner can turn checks on or off.", False
     k, why = find_check(arg)
     if not k:
         return why, False
-    off = checks_off()
+    st = settings()
+    off = st["checks_off"]
     if (cmd == "off") == (k in off):
         return f"`{k}` is already {cmd} ({TITLES[k]}).", False
     if cmd == "off":
         off[k] = {"since": f"{now:%Y-%m-%d %H:%M} UTC", "by": user}
     else:
         off.pop(k)
-    tmp = checks_off_path() + ".tmp"
-    json.dump(off, open(tmp, "w"), indent=1)
-    os.replace(tmp, checks_off_path())
+    save_settings(st)
     if cmd == "off":
         return (f"Turned off `{k}` ({TITLES[k]}). Reports leave it out, and their summary says it is off. "
                 f"`on {k}` turns it back on."), True
@@ -653,8 +717,10 @@ def parse_command(text):
         return "help", ""
     if words[0] in ("check", "run"):
         return "check", ""
-    if words[0] == "checks":
-        return "checks", ""
+    if words[0] in ("checks", "settings"):
+        return words[0], ""
+    if words[0] in ("channel", "users") and len(words) > 1 and words[1] in ("on", "off"):
+        return words[0], words[1]
     if words[0] in ("on", "off"):
         return words[0], " ".join(words[1:])
     if words[0] == "cell" or (m and words[0].rstrip("?") == m.group()):
@@ -666,22 +732,23 @@ def parse_command(text):
 
 def make_handler(allowed, start, ack, log):
     """the Socket Mode request handler, handle(type, envelope_id, payload). ack(envelope_id, payload or None) answers
-    Slack at once (within its 3 s). A request from a member in `allowed` goes to start(user, text, where), where =
-    (channel, ts of the question) for a DM (the answer goes there, a long one in its thread) and (member id, None)
-    otherwise (the answer goes to their DM, never into a channel). Anyone else gets no answer at all: an empty
-    acknowledgement, so their /faab-ol just disappears. Skipped like banc-bot: bot messages, edits and other subtypes,
-    replies inside threads; also a repeat (one DM can come as message.im and as app_mention)."""
+    Slack at once (within its 3 s). A request from a member for whom allowed(member) is true (asked per request: the
+    owner's 'users' switch can change any time) goes to start(user, text, where), where = (channel, ts of the
+    question) for a DM (the answer goes there, a long one in its thread) and (member id, None) otherwise (the answer
+    goes to their DM, never into a channel). Anyone else gets no answer at all: an empty acknowledgement, so their
+    /faab-ol just disappears. Skipped like banc-bot: bot messages, edits and other subtypes, replies inside threads;
+    also a repeat (one DM can come as message.im and as app_mention)."""
     seen = collections.deque(maxlen=500)
-    only = solo()
 
     def handle(kind, envelope_id, payload):
         if kind == "slash_commands":
             user = payload.get("user_id", "")
-            ack(envelope_id, {"text": "On it: my answer comes as a direct message."} if user in allowed else None)
-            if user in allowed:
+            ok = allowed(user)
+            ack(envelope_id, {"text": "On it: my answer comes as a direct message."} if ok else None)
+            if ok:
                 start(user, payload.get("text", ""), (user, None))
             else:
-                log("listener: /faab-ol from someone not on the list, not answered")
+                log("listener: /faab-ol from someone the bot does not answer now, not answered")
             return
         ack(envelope_id, None)
         if kind != "events_api":
@@ -697,13 +764,24 @@ def make_handler(allowed, start, ack, log):
             return
         seen.append(key)
         user = ev.get("user", "")
-        if user not in allowed:
-            log("listener: a message from someone not on the list, not answered")
+        if not allowed(user):
+            log("listener: a message from someone the bot does not answer now, not answered")
             return
-        if dm and only and user == only:
-            SOLO_DM.add(ev.get("channel"))  # message.im = the 1:1 conversation of this person with the bot
+        if dm and user == owner():
+            OWNER_DM.add(ev.get("channel"))  # message.im = the 1:1 conversation of this person with the bot
         start(user, ev.get("text", ""), (ev.get("channel"), ev.get("ts")) if dm else (user, None))
     return handle
+
+
+def may_use(user):
+    """who the listener answers: the owner always; others only with the owner's 'users' switch on, and then only the
+    members in FAAB_OL_BOT_ADMINS when that is set (anyone in the workspace when it is not)"""
+    if user and user == owner():
+        return True
+    if not user or not settings()["users"]:
+        return False
+    admins = {u.strip() for u in os.environ.get("FAAB_OL_BOT_ADMINS", "").split(",") if u.strip()}
+    return not admins or user in admins
 
 
 def listen(start, log):
@@ -716,14 +794,12 @@ def listen(start, log):
     except ImportError:
         log("listener OFF: the slack_sdk package is missing (pip install -e 'faab[bot]', see the guide)")
         return None
-    only = solo()
-    allowed = {only} if only else {u.strip() for u in os.environ.get("FAAB_OL_BOT_ADMINS", "").split(",") if u.strip()}
-    if not allowed:
-        log("listener OFF: nobody may use it (set FAAB_OL_BOT_ONLY or FAAB_OL_BOT_ADMINS, see the guide)")
+    if not owner():
+        log("listener OFF: no owner (set FAAB_OL_BOT_OWNER to your Slack member id, see the guide)")
         return None
     sm = SocketModeClient(app_token=os.environ["SLACK_APP_TOKEN"],
                           web_client=WebClient(token=os.environ["SLACK_BOT_TOKEN"]))
-    handle = make_handler(allowed, start, lambda eid, p: sm.send_socket_mode_response(
+    handle = make_handler(may_use, start, lambda eid, p: sm.send_socket_mode_response(
         SocketModeResponse(envelope_id=eid, payload=p)), log)
 
     def on_request(client, req):
@@ -733,8 +809,8 @@ def listen(start, log):
             log(f"listener: {type(e).__name__}: {e}")
     sm.socket_mode_request_listeners.append(on_request)
     sm.connect()
-    log("listener on: " + ("answers one person (solo mode)" if only else f"answers {len(allowed)} member(s)")
-        + "; commands check, cell, status, help")
+    log("listener on: answers the owner" + (", and others ('users' switch on)" if settings()["users"]
+                                             else " only ('users' switch off)") + "; send it 'help'")
     return sm
 
 
@@ -856,13 +932,12 @@ def serve(a):
         return (f"faab-ol-bot has been running since {info['started']:%Y-%m-%d %H:%M} UTC. It checks the "
                 + ("live sheet" if not a.book else "backup " + os.path.basename(a.book)[:19])
                 + f" every day at {a.at} UTC"
-                + (" and posts what is new" + (" to you only (solo mode)" if solo() else "") if a.post
-                   else " without posting (dry runs)")
+                + (" and posts what is new " + ("to the channel" if settings()["channel"] else "to the owner only")
+                   if a.post else " without posting (dry runs)")
                 + f". Last daily check: {last or 'none yet'}; next: "
                 + (f"{info['next']:%Y-%m-%d %H:%M} UTC" if info["next"] else "not known yet")
                 + ". Last check on request: " + (f"{info['manual']:%Y-%m-%d %H:%M} UTC" if info["manual"] else "none")
-                + ("; one is running now." if check_lock.locked() else ".")
-                + (" Turned off: " + ", ".join(f"`{k}`" for k in checks_off()) + "." if checks_off() else ""))
+                + ("; one is running now." if check_lock.locked() else ".") + "\n" + settings_text())
 
     def job(user, text, where):
         cmd, arg = parse_command(text)
@@ -876,6 +951,12 @@ def serve(a):
                 say(where, status())
             elif cmd == "checks":
                 say(where, checks_text())
+            elif cmd == "settings":
+                say(where, settings_text())
+            elif cmd in ("channel", "users"):
+                answer, changed = switch_output(user, cmd, arg, utcnow())
+                log(f"listener: {cmd} {arg}" + ("" if changed else " not done"))
+                say(where, answer)
             elif cmd in ("on", "off"):
                 answer, changed = switch_check(user, cmd, arg, utcnow())
                 if changed:
@@ -909,8 +990,8 @@ def serve(a):
         host(a.bind, a.port, log)
     waits, attempt, retry_at, beat = [15, 30, 60], 0, None, None
     log(f"faab-ol-bot serving: the check runs every day at {a.at} UTC ("
-        + (("posts to one person only (solo mode)" if solo() else "posts to Slack") if a.post
-           else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
+        + (("posts to the channel" if settings()["channel"] else "posts to the owner only ('channel' switch off)")
+           if a.post else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
         + ("; then the time-spent page" if a.activity else "") + f"); log {log_path}; stop with Ctrl+C")
     sm = listen(start, log) if a.listen else None
     try:
@@ -965,7 +1046,7 @@ def main():
     ap.add_argument("--bind", default="127.0.0.1", help="address for --host (default 127.0.0.1 = this machine only)")
     ap.add_argument("--port", type=int, default=8765, help="port for --host (default 8765)")
     ap.add_argument("--listen", action="store_true", help="answer DMs, @mentions and /faab-ol (with --serve; needs "
-                    "SLACK_APP_TOKEN and FAAB_OL_BOT_ONLY or FAAB_OL_BOT_ADMINS)")
+                    "SLACK_APP_TOKEN and FAAB_OL_BOT_OWNER)")
     ap.add_argument("--cell", help="write one cell's rows on the sheet to a file and print its path (the listener's "
                     "'cell' command)")
     a = ap.parse_args()
@@ -994,8 +1075,9 @@ def main():
         ap.error("--listen runs with --serve")
     if a.post:
         need("SLACK_BOT_TOKEN")
-        if not solo():
-            need("FAAB_OL_BOT_CHANNEL")
+        if not owner() and not (settings()["channel"] and os.environ.get("FAAB_OL_BOT_CHANNEL")):
+            sys.exit(f"nowhere to post: set FAAB_OL_BOT_OWNER (the owner gets the report while the 'channel' switch "
+                     f"is off) in {CONFIG}; see faab/docs/faab-ol-bot.md")
     if a.listen:
         need("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
     if a.serve:
@@ -1020,8 +1102,9 @@ def main():
     first = not a.no_state and not os.path.exists(STATE)
     keys = {i["key"] for i in issues}
     new_keys = keys if (first or a.no_state) else keys - seen
-    pm = json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"])) if os.environ.get("FAAB_OL_BOT_PEOPLE") and not solo() \
-        else None  # solo mode: nobody else is @mentioned
+    st = settings()
+    pm = json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"])) if os.environ.get("FAAB_OL_BOT_PEOPLE") and st["users"] \
+        else None  # 'users' switch off: nobody else is @mentioned
     summary, details = compose(issues, new_keys, source, when, all_=a.all, max_lines=a.max_lines, people_map=pm,
                                notes=notes, off=off)
     msg_path = os.path.join(OUT, f"{stamp}_message.md")
@@ -1032,12 +1115,13 @@ def main():
     print(f"message: {msg_path} ({len(details)} detail message(s))")
     if a.post:
         if new_keys or a.all or first:
-            try:  # solo mode: to that person's DM only, whatever FAAB_OL_BOT_CHANNEL says
-                post(solo() or os.environ["FAAB_OL_BOT_CHANNEL"], summary, details)
+            to_channel = st["channel"] and os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip()
+            try:  # the owner's 'channel' switch: the channel, else the owner's DM
+                post(to_channel or owner(), summary, details)
             except SlackError as e:
                 sys.exit(str(e))
-            print(f"posted to Slack{' (solo mode: one person)' if solo() else ''}: summary + {len(details)} thread "
-                  "message(s)")
+            print(f"posted to Slack ({'the channel' if to_channel else 'the owner only'}): summary + {len(details)} "
+                  "thread message(s)")
         else:
             print("nothing new: not posted")
     if not a.no_state and a.post:  # only a real post moves the 'already reported' line; dry runs leave it
