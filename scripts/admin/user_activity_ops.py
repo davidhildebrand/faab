@@ -25,6 +25,7 @@ import time
 
 import numpy as np
 import pandas as pd
+import requests
 
 from faab.clients.cave import client as cave_client, throttle
 from faab.config import TMP, fig
@@ -56,8 +57,17 @@ def main():
     last = [time.time()]
 
     def call(f, *args, **kw):
-        last[0] = throttle(last[0])
-        return f(*args, **kw)
+        # a passing server error (502 / 503 / 504, seen 2026-12-04) is retried up to 4 times, 30 s, 60 s, 120 s apart
+        for wait in (30, 60, 120, None):
+            last[0] = throttle(last[0])
+            try:
+                return f(*args, **kw)
+            except requests.HTTPError as ex:
+                code = getattr(ex.response, "status_code", None)
+                if wait is None or code not in (500, 502, 503, 504):
+                    raise
+                print(f"  server error {code}; retrying in {wait} s", flush=True)
+                time.sleep(wait)
 
     def details(ids):
         d = call(cg.get_operation_details, [int(i) for i in ids]) or {}
