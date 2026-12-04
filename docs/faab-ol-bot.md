@@ -82,7 +82,7 @@ features:
     always_online: false
   slash_commands:
     - command: /faab-ol
-      description: Check the sheet now, show one cell's rows, or the bot's status
+      description: Check current targets, show a cell's rows, or output the bot's status
       usage_hint: "check | cell ROOT_ID | status | help"
       should_escape: false
 oauth_config:
@@ -273,7 +273,7 @@ python3 -m venv ~/faab-ol-bot/venv && ~/faab-ol-bot/venv/bin/python -m pip insta
 ~/faab-ol-bot/venv/bin/python -m pip install -e "$HOME/faab-ol-bot/faab[bot]"
 ```
 
-(`[bot]` adds what the bot needs beyond the analysis code: `seaserpent` (the SeaTable reader), `slack_sdk` (for
+(`[bot]` adds what the bot needs beyond the analysis code: `sea-serpent` (the SeaTable reader), `slack_sdk` (for
 commands, DMs, and @mentions), `openpyxl`, `google-auth`, and `requests`. On a machine set up before 2026-12-04, run
 this line once more.)
 
