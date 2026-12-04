@@ -646,7 +646,7 @@ Send the bot a direct message (or type `/faab-ol ...` anywhere, or @mention it):
 | `cell 648518347606609544` (or just the id, or the id and `?`) | that cell's rows on the live sheet: rows whose root id is this id, and rows whose xyz is on this cell now (as the daily messages name cells, so stale sheet ids are found too). One CAVE call per lookup, at least 10 seconds apart |
 | `status` | when the sheet was last checked, when it is checked next, whether a check is running, and the settings |
 | `settings` | the two output switches (`channel`, `users`) and which checks are turned off |
-| `checks` | the numbered list of checks, each with its name (e.g. `annotation_finer`) and whether it is on or off |
+| `checks` | the numbered list of checks, each with its name (e.g. `types_not_in_seatable`) and whether it is on or off |
 | `help` | the list of commands |
 
 Only the owner (`FAAB_OL_BOT_OWNER`, Part 2) can change the switches; anyone else is told so. They are kept in
@@ -656,7 +656,7 @@ Only the owner (`FAAB_OL_BOT_OWNER`, Part 2) can change the switches; anyone els
 |---|---|
 | `channel on`, `channel off` | on: the daily report goes to the channel (`FAAB_OL_BOT_CHANNEL`). Off (the start): to the owner's direct messages |
 | `users on`, `users off` | on: the bot answers other people (only the members in `FAAB_OL_BOT_ADMINS` when that line is set) and @mentions proofreaders in reports (Part 6). Off (the start): it writes to the owner only |
-| `off NAME`, `on NAME` | turn a check off or back on, by its name, its number from `checks`, or a word only it has (`off finer`). A check that is off is left out of every report (daily and on request) until it is turned on again; the summary says it is off, and its issues count as new when it is back |
+| `off NAME`, `on NAME` | turn a check off or back on, by its name (underscores or hyphens: `off types-not-in-seatable`), its number from `checks`, or a word only it has (`off types`). A check that is off is left out of every report (daily and on request) until it is turned on again; the summary says it is off, and its issues count as new when it is back |
 
 As in banc-bot, the answer comes in the same direct-message conversation, a long one in a thread under your message,
 and messages inside threads are not read. Answers to `/faab-ol` and @mentions also come as a direct message, never in

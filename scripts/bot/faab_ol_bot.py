@@ -23,9 +23,9 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
   annotation    the row's annotation and the SeaTable label in its own SeaTable column ('present: <label>', written
                 by the sheet update) name different types ('L5' vs 'ol_intrinsic / visual / Mi'): the annotator is asked
                 which is right (David 2026-11-20: conflicts are resolved by people, never overwritten)
-  annotation_finer  the annotation names a type SeaTable lacks ('Tm' where SeaTable says 'ol_intrinsic / visual', 'L2?'
-                under SeaTable's 'LMC'): add it to SeaTable? An older or shorter copy of SeaTable's label is not
-                reported (faab.partners.annotation)
+  types_not_in_seatable  the annotation names a type SeaTable lacks ('Tm' where SeaTable says 'ol_intrinsic / visual',
+                'L2?' under SeaTable's 'LMC'): add it to SeaTable? An older or shorter copy of SeaTable's label is not
+                reported (faab.partners.annotation; called annotation_finer until 2026-12-04)
   not_in_seatable  a cell with a done status on the sheet (adequate, complete, proofread, checked; also inside a
                 list such as 'needs_extending; adequate') that no SeaTable row is on: no aedes_main row's supervoxel
                 resolves to the cell now (David 2026-11-24). A SeaTable row with an old root id, or one whose
@@ -154,10 +154,11 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "rounded_id": "root id stored as a number (Google Sheets keeps only 15 digits)",
     "bad_xyz": "row with a root id but no usable xyz",
     "annotation": "annotation differs from SeaTable's: which one is right?",
-    "annotation_finer": "annotation names a type that SeaTable does not have yet: add it to SeaTable?",
+    "types_not_in_seatable": "annotation names a type that SeaTable does not have yet: add it to SeaTable?",
     "not_in_seatable": "adequate or proofread on the sheet, but no SeaTable row is on the cell: add it to SeaTable?",
     "pr_groups": "one photoreceptor listed in more than one PR group (a photoreceptor belongs to one group only)",
 }
+RENAMED = {"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
 
 
 LOADED = set()  # the keys load_config took from CONFIG (not from the environment)
@@ -317,9 +318,9 @@ def settings():
     Both output switches are off until the owner turns them on."""
     p = settings_path()
     d = json.load(open(p)) if os.path.exists(p) else {}
+    off = {RENAMED.get(k, k): v for k, v in (d.get("checks_off") or {}).items()}  # a renamed check stays off
     return {"channel": bool(d.get("channel")), "users": bool(d.get("users")),
-            "checks_off": {k: v for k, v in (d.get("checks_off") or {}).items() if k in TITLES},
-            "since": d.get("since") or {}}
+            "checks_off": {k: v for k, v in off.items() if k in TITLES}, "since": d.get("since") or {}}
 
 
 def save_settings(d):
@@ -334,17 +335,19 @@ def checks_off():
 
 
 def find_check(arg):
-    """a check from what someone typed: its number in the 'checks' list, its name (annotation_finer), or a word that
-    only one name or title contains ('finer'); (check or None, why not)"""
+    """a check from what someone typed: its number in the 'checks' list, its name (types_not_in_seatable, also with
+    hyphens: types-not-in-seatable; or an old name), or a word that only one name or title contains ('types');
+    (check or None, why not)"""
     t = (arg or "").strip().lower().strip("`'\"")
     keys = list(TITLES)
     if not t:
         return None, "Which check? Send `checks` for the list."
     if t.isdigit():
         return (keys[int(t) - 1], "") if 1 <= int(t) <= len(keys) else (None, f"There is no check {t}; send `checks`.")
-    if t in TITLES:
-        return t, ""
-    hits = [k for k in keys if t in k or t in TITLES[k].lower()]
+    u = RENAMED.get(t.replace("-", "_"), t.replace("-", "_"))
+    if u in TITLES:
+        return u, ""
+    hits = [k for k in keys if u in k or t in TITLES[k].lower()]
     if len(hits) == 1:
         return hits[0], ""
     return None, (f"`{t}` fits several checks ({', '.join(hits)}); use the name or number from `checks`." if hits
@@ -380,7 +383,7 @@ def check(rows, notes=None, off=()):
         ann, lab = v.get("annotation", "").strip(), AN.label_of_mark(v.get("SeaTable", ""))
         k = AN.kind(ann, lab) if ref and ann and lab else ""
         if k in (AN.CONFLICT, "finer"):
-            chk = "annotation" if k == AN.CONFLICT else "annotation_finer"
+            chk = "annotation" if k == AN.CONFLICT else "types_not_in_seatable"
             out.append(dict(check=chk, key=f"{chk}|{x['tab']}|{ref}|{ann}|{lab}", cell=ref, tab=x["tab"],
                             who=v.get("proofreader", ""),
                             text=f"{ref}: annotation '{ann}', SeaTable '{lab}'"))
