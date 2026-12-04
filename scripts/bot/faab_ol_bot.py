@@ -385,13 +385,15 @@ def check(rows, notes=None, off=()):
                             who=v.get("proofreader", ""),
                             text=f"{ref}: annotation '{ann}', SeaTable '{lab}'"))
 
-    # live roots: is root_id_curr current (1 call), and the root at every xyz (cached points + 1 call)
+    # live roots: is root_id_curr current (1 call per 5,000 ids), and the root at every xyz (cached points + 1 call);
+    # every CAVE call >= 2 s after the one before (2026-12-04: the 5,000-id batches went back to back)
     c = cave_client()
     ids = sorted({x["v"].get("root_id_curr") for x in rows if ID.fullmatch(x["v"].get("root_id_curr", ""))})
-    t = throttle(0.0)
+    t = 0.0
     latest = {}
     for i in range(0, len(ids), 5000):
         part = ids[i:i + 5000]
+        t = throttle(t)
         latest.update(zip(part, np.asarray(c.chunkedgraph.is_latest_roots([int(r) for r in part])).astype(bool)))
     pts = [x for x in rows if x["ok_xyz"]]
     t = throttle(t)
@@ -568,10 +570,13 @@ def slack(method, **payload):
 
 
 def post(channel, summary, details=(), thread_ts=None):
-    """summary as a message (in thread_ts's thread when given), details as replies in its thread"""
+    """summary as a message (in thread_ts's thread when given), details as replies in its thread; one message a second
+    (Slack's pace for posting to one conversation)"""
+    import time
     top = slack("chat.postMessage", channel=channel, text=summary, unfurl_links=False, unfurl_media=False,
                 **({"thread_ts": thread_ts} if thread_ts else {}))
     for d in details:
+        time.sleep(1)
         slack("chat.postMessage", channel=top["channel"], text=d, thread_ts=thread_ts or top["ts"],
               unfurl_links=False, unfurl_media=False)
     return top

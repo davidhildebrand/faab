@@ -499,16 +499,22 @@ scp ~/Data/Vibe/FAAB/tmp/RUN_ops_scanned.txt USER@UBUNTU:faab-ol-bot/state/activ
 
 Only do this before the bot's first build. Once it is running, it keeps its own cache, so don't overwrite it.
 
-**1. The password (before anything else).** Install the tool and make a password file (it asks for the password; `-c`
-creates the file, leave it out when you add a second person):
+**1. The password (before anything else).** nginx reads passwords from a file in the "htpasswd" format. `openssl`
+(already on Ubuntu) makes the line; it asks for the password twice and stores only a SHA-512 hash:
 
 ```bash
-sudo apt install -y apache2-utils
+printf "david:%s\n" "$(openssl passwd -6)" | sudo tee /etc/nginx/faab_usercontrib.htpasswd > /dev/null
 ```
 
+Let nginx read it, and nobody else:
+
 ```bash
-sudo htpasswd -c /etc/nginx/faab_usercontrib.htpasswd david
+sudo chown root:www-data /etc/nginx/faab_usercontrib.htpasswd && sudo chmod 640 /etc/nginx/faab_usercontrib.htpasswd
 ```
+
+A second person: the same first line with `sudo tee -a` (append) instead of `sudo tee`. (The `htpasswd` tool from the
+`apache2-utils` package does the same; that package holds only Apache's small command-line tools, not the Apache
+server.)
 
 **2. nginx.** Add these two blocks inside the `server { ... }` block of your site that has `listen 443 ssl` (in
 `/etc/nginx/sites-available/`), with your site's web folder in the `alias` line:
