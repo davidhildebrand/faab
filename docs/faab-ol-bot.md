@@ -285,11 +285,14 @@ The code puts its scratch files in `~/faab-ol-bot/tmp` (the folder next to the r
 ssh USER@HOST "mkdir -p ~/.cloudvolume/secrets ~/.config/faab-ol-bot && chmod 700 ~/.cloudvolume/secrets ~/.config/faab-ol-bot"
 ```
 
-The CAVE view-only key, saved under the name the code reads (`cave-secret.json`):
+The CAVE view-only key, under its own name:
 
 ```bash
-scp ~/.cloudvolume/secrets/cave-secret-readonly.json USER@HOST:.cloudvolume/secrets/cave-secret.json
+scp ~/.cloudvolume/secrets/cave-secret-readonly.json USER@HOST:.cloudvolume/secrets/
 ```
+
+(On the Ubuntu machine, step 3 links the name the CAVE libraries read, `cave-secret.json`, to it, so the file itself
+keeps saying which key it is.)
 
 The bot's config file (if you made it on the Mac; you can also write it on the Ubuntu machine directly), plus the
 Google key if you made one in Part 3 (a link-shared sheet needs none):
@@ -311,8 +314,14 @@ scp /Users/davidh/Data/Vibe/FAAB/tmp/sv_at_xyz.json USER@HOST:faab-ol-bot/tmp/
 **3. On the Ubuntu machine: lock the files and fix the key path.**
 
 ```bash
-chmod 600 ~/.cloudvolume/secrets/cave-secret.json ~/.config/faab-ol-bot/env
+chmod 600 ~/.cloudvolume/secrets/cave-secret-readonly.json ~/.config/faab-ol-bot/env
 ```
+
+```bash
+ln -s cave-secret-readonly.json ~/.cloudvolume/secrets/cave-secret.json
+```
+
+(`ls -l ~/.cloudvolume/secrets/` then shows `cave-secret.json -> cave-secret-readonly.json`.)
 
 With a Google key, also lock it (`chmod 600 ~/.config/faab-ol-bot/google-key.json`), open the config file:
 
