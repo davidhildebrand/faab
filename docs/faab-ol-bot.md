@@ -584,7 +584,9 @@ Send the bot a direct message (or type `/faab-ol ...` anywhere, or @mention it):
 |---|---|
 | `check` | checks the live sheet now and lists every open issue; "new" means not in the last daily post. At most once every 10 minutes, and not while another check runs. It does not change what the daily post remembers |
 | `cell 648518347606609544` (or just the id, or the id and `?`) | that cell's rows on the live sheet: rows whose root id is this id, and rows whose xyz is on this cell now (as the daily messages name cells, so stale sheet ids are found too). One CAVE call per lookup, at least 10 seconds apart |
-| `status` | when the sheet was last checked, when it is checked next, and whether a check is running |
+| `status` | when the sheet was last checked, when it is checked next, whether a check is running, and which checks are turned off |
+| `checks` | the numbered list of checks, each with its name (e.g. `annotation_finer`) and whether it is on or off |
+| `off NAME`, `on NAME` | turn a check off or back on, by its name, its number from `checks`, or a word only it has (`off finer`). Only the bot's owner can. A check that is off is left out of every report (daily and on request) until it is turned on again; the summary says it is off, and its issues count as new when it is back. The setting is kept in `~/faab-ol-bot/tmp/faab_ol_bot/checks_off.json` |
 | `help` | the list of commands |
 
 As in banc-bot, the answer comes in the same direct-message conversation, a long one in a thread under your message,
@@ -600,6 +602,13 @@ FAAB_OL_BOT_ADMINS=U0123ABCDEF,U0456GHIJKL
 
 Anyone else gets no answer at all (their `/faab-ol` just disappears). With neither line, the bot answers nobody. The
 list is read when the bot starts: restart it after a change.
+
+**Who may turn checks off and on.** One person, the owner: `FAAB_OL_BOT_OWNER` if set, otherwise the solo-mode
+member. Set it before leaving solo mode, so the switches stay yours:
+
+```text
+FAAB_OL_BOT_OWNER=U0123ABCDEF
+```
 
 Run the listener on one machine only. With two running (say the Mac and Ubuntu), Slack hands each message to one of
 them at random.

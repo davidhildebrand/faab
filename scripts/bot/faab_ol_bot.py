@@ -53,6 +53,7 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
   SLACK_APP_TOKEN                 xapp-... app-level token (scope connections:write)          needed for --listen
   FAAB_OL_BOT_ONLY                optional, a Slack member id U...: solo mode, the bot writes to this person only
   FAAB_OL_BOT_ADMINS              member ids (comma-separated) the listener answers when not in solo mode
+  FAAB_OL_BOT_OWNER               the one member id who may turn checks off and on (default: FAAB_OL_BOT_ONLY)
 Printed output is counts only (no names, no root ids).
 Solo mode (FAAB_OL_BOT_ONLY; David 2026-12-04: "at first, I want the bot to only report to me and not write to other
 users"): slack() sends nothing but chat.postMessage into that person's DM with the bot (the daily post too, instead of
@@ -61,7 +62,9 @@ the channel again: each daily check reads the config file afresh; the listener r
 Listener (--listen with --serve; David 2026-12-04): Socket Mode, so no open port, receives direct messages to the bot,
 @mentions and /faab-ol. Commands: check (every open issue now, new = not in the last daily post; at most once per 10
 minutes; the daily post's memory is not changed), cell ROOT_ID (the sheet's rows of one cell, also rows whose xyz is
-on it now: one CAVE call, >= 10 s apart), status, help.
+on it now: one CAVE call, >= 10 s apart), status, checks, off NAME / on NAME (only FAAB_OL_BOT_OWNER: a check turned off
+is left out of every report, named as off in the summary, and not remembered as posted; tmp/faab_ol_bot/checks_off.json),
+help.
 Only FAAB_OL_BOT_ONLY (solo) or FAAB_OL_BOT_ADMINS are answered, always by direct message, never in a channel; anyone
 else gets no answer at all. Needs the slack_sdk package (pip install -e 'faab[bot]').
 Persistent mode (--serve, David 2026-11-15: run inside screen / tmux on the Ubuntu machine, like banc-bot): the process
@@ -267,9 +270,40 @@ def seatable_cells(c, t):
     return roots, f"{len(recs)} SeaTable rows read"
 
 
-def check(rows, notes=None):
+def checks_off_path():
+    return os.path.join(OUT, "checks_off.json")
+
+
+def checks_off():
+    """{check: {'since': 'YYYY-MM-DD HH:MM UTC', 'by': member id}} for the checks turned off with the listener's 'off'
+    command (David 2026-12-04: "turn on and off certain checks at my command (but not other users)"). Kept in
+    tmp/faab_ol_bot/checks_off.json, read afresh by every check"""
+    p = checks_off_path()
+    d = json.load(open(p)) if os.path.exists(p) else {}
+    return {k: v for k, v in d.items() if k in TITLES}
+
+
+def find_check(arg):
+    """a check from what someone typed: its number in the 'checks' list, its name (annotation_finer), or a word that
+    only one name or title contains ('finer'); (check or None, why not)"""
+    t = (arg or "").strip().lower().strip("`'\"")
+    keys = list(TITLES)
+    if not t:
+        return None, "Which check? Send `checks` for the list."
+    if t.isdigit():
+        return (keys[int(t) - 1], "") if 1 <= int(t) <= len(keys) else (None, f"There is no check {t}; send `checks`.")
+    if t in TITLES:
+        return t, ""
+    hits = [k for k in keys if t in k or t in TITLES[k].lower()]
+    if len(hits) == 1:
+        return hits[0], ""
+    return None, (f"`{t}` fits several checks ({', '.join(hits)}); use the name or number from `checks`." if hits
+                  else f"No check is called `{t}`; send `checks` for the list.")
+
+
+def check(rows, notes=None, off=()):
     """the issues: list of dicts (check, key, cell, tab, text, who); a check that could not run appends a line to
-    `notes`"""
+    `notes`; checks in `off` that cost a query (not_in_seatable) are not run (the caller drops the rest)"""
     out = []
     for x in rows:
         v = x["v"]
@@ -357,6 +391,8 @@ def check(rows, notes=None):
                             who=names, text=f"{cell}: groups {', '.join(map(str, grps))} ({'; '.join(cls)})"))
 
     # done on the sheet, but no SeaTable row on the cell (David 2026-11-24); every cell, also one on a single row
+    if "not_in_seatable" in off:  # turned off: no SeaTable query, no CAVE call
+        return out
     st_cells, note = seatable_cells(c, t)
     if st_cells is None:
         if notes is not None:
@@ -395,8 +431,9 @@ def mention(text, who, people_map):
     return text + ("  " + " ".join(f"<@{u}>" for u in ids) if ids else "")
 
 
-def compose(issues, new_keys, source, when, all_=False, max_lines=40, people_map=None, notes=()):
-    """(summary, [detail messages]) in Slack mrkdwn; `notes` = checks that could not run"""
+def compose(issues, new_keys, source, when, all_=False, max_lines=40, people_map=None, notes=(), off=()):
+    """(summary, [detail messages]) in Slack mrkdwn; `notes` = checks that could not run, `off` = checks turned off
+    (named in the summary, so readers know they are not being checked)"""
     n = collections.Counter(i["check"] for i in issues)
     nn = collections.Counter(i["check"] for i in issues if i["key"] in new_keys)
     head = (f"*faab-ol-bot* sheet check ({source}, {when:%Y-%m-%d %H:%M} UTC): "
@@ -404,6 +441,7 @@ def compose(issues, new_keys, source, when, all_=False, max_lines=40, people_map
     lines = [head] + [f"• {TITLES[k]}: {n[k]}" + (f" ({nn[k]} new)" if nn[k] else "") for k in TITLES if n[k]]
     if not issues:
         lines.append("No open issues. :white_check_mark:")
+    lines += [f"• turned off for now: {TITLES[k]}" for k in TITLES if k in off]
     lines += [f"• {n}" for n in notes]
     details, chunk = [], []
     for k in TITLES:
@@ -537,7 +575,49 @@ HELP = ("*faab-ol-bot* reads the FAAB optic-lobe tracking sheet; it never edits 
         "every 10 minutes\n"
         "• `cell 648518347606609544`, or just the root id, or the id and `?`: that cell's rows on the sheet\n"
         "• `status`: when the sheet was last checked and when it is checked next\n"
+        "• `checks`: the list of checks, and which are turned off\n"
+        "• `off NAME` / `on NAME` (a name or number from `checks`): turn a check off or back on, for every report "
+        "(only the bot's owner can)\n"
         "• `help`: this list")
+
+
+def owner():
+    """the one member who may turn checks off and on: FAAB_OL_BOT_OWNER, else the solo-mode member"""
+    return os.environ.get("FAAB_OL_BOT_OWNER", "").strip() or solo()
+
+
+def checks_text():
+    off = checks_off()
+    lines = ["*Checks* (`off NAME` / `on NAME` turns one off or back on; only the bot's owner can)"]
+    for n, (k, title) in enumerate(TITLES.items(), 1):
+        state = f"*OFF* since {off[k]['since']}" if k in off else "on"
+        lines.append(f"{n}. `{k}` {state}: {title}")
+    return "\n".join(lines)
+
+
+def switch_check(user, cmd, arg, now):
+    """'on' / 'off' from the listener: (answer text, changed). Only owner() may; the change is written to
+    checks_off.json and holds for every report from the next check on"""
+    if not owner() or user != owner():
+        return "Only the bot's owner can turn checks on or off.", False
+    k, why = find_check(arg)
+    if not k:
+        return why, False
+    off = checks_off()
+    if (cmd == "off") == (k in off):
+        return f"`{k}` is already {cmd} ({TITLES[k]}).", False
+    if cmd == "off":
+        off[k] = {"since": f"{now:%Y-%m-%d %H:%M} UTC", "by": user}
+    else:
+        off.pop(k)
+    tmp = checks_off_path() + ".tmp"
+    json.dump(off, open(tmp, "w"), indent=1)
+    os.replace(tmp, checks_off_path())
+    if cmd == "off":
+        return (f"Turned off `{k}` ({TITLES[k]}). Reports leave it out, and their summary says it is off. "
+                f"`on {k}` turns it back on."), True
+    return (f"Turned `{k}` back on ({TITLES[k]}). The next report includes it again, and its issues count as new. "
+            f"`off {k}` turns it off."), True
 
 
 def cell_rows(rows, rid, source):
@@ -564,8 +644,8 @@ def cell_rows(rows, rid, source):
 
 
 def parse_command(text):
-    """(command, root id) from a DM, an @mention or /faab-ol text: 'check' | 'cell' | 'status' | 'help' | 'unknown'
-    (then the second item is the unknown word)"""
+    """(command, argument) from a DM, an @mention or /faab-ol text: 'check' | 'cell' (root id) | 'status' | 'checks' |
+    'on' / 'off' (the check named after it) | 'help' | 'unknown' (the unknown word)"""
     t = MENTION.sub(" ", text or "").replace("&gt;", ">")
     words = t.lower().split()
     m = CELL_ID.search(t)
@@ -573,6 +653,10 @@ def parse_command(text):
         return "help", ""
     if words[0] in ("check", "run"):
         return "check", ""
+    if words[0] == "checks":
+        return "checks", ""
+    if words[0] in ("on", "off"):
+        return words[0], " ".join(words[1:])
     if words[0] == "cell" or (m and words[0].rstrip("?") == m.group()):
         return "cell", m.group() if m else ""
     if words[0] in ("status", "help", "?"):
@@ -777,7 +861,8 @@ def serve(a):
                 + f". Last daily check: {last or 'none yet'}; next: "
                 + (f"{info['next']:%Y-%m-%d %H:%M} UTC" if info["next"] else "not known yet")
                 + ". Last check on request: " + (f"{info['manual']:%Y-%m-%d %H:%M} UTC" if info["manual"] else "none")
-                + ("; one is running now." if check_lock.locked() else "."))
+                + ("; one is running now." if check_lock.locked() else ".")
+                + (" Turned off: " + ", ".join(f"`{k}`" for k in checks_off()) + "." if checks_off() else ""))
 
     def job(user, text, where):
         cmd, arg = parse_command(text)
@@ -789,6 +874,15 @@ def serve(a):
                 cell(where, arg)
             elif cmd == "status":
                 say(where, status())
+            elif cmd == "checks":
+                say(where, checks_text())
+            elif cmd in ("on", "off"):
+                answer, changed = switch_check(user, cmd, arg, utcnow())
+                if changed:
+                    log(f"listener: check {cmd}: {find_check(arg)[0]}")
+                else:
+                    log(f"listener: {cmd} not done")
+                say(where, answer)
             elif cmd == "unknown":
                 say(where, f"I don't know `{arg}`.\n" + HELP)
             else:
@@ -920,7 +1014,8 @@ def main():
     rows = scan(openpyxl.load_workbook(book))
     print(f"{len(rows)} rows with a root id in {len({x['tab'] for x in rows})} tabs; checking", flush=True)
     notes = []
-    issues = check(rows, notes)
+    off = checks_off()
+    issues = [i for i in check(rows, notes, off) if i["check"] not in off]  # off: not reported, not remembered
     seen = set() if a.no_state or not os.path.exists(STATE) else set(json.load(open(STATE))["open"])
     first = not a.no_state and not os.path.exists(STATE)
     keys = {i["key"] for i in issues}
@@ -928,7 +1023,7 @@ def main():
     pm = json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"])) if os.environ.get("FAAB_OL_BOT_PEOPLE") and not solo() \
         else None  # solo mode: nobody else is @mentioned
     summary, details = compose(issues, new_keys, source, when, all_=a.all, max_lines=a.max_lines, people_map=pm,
-                               notes=notes)
+                               notes=notes, off=off)
     msg_path = os.path.join(OUT, f"{stamp}_message.md")
     open(msg_path, "w", encoding="utf-8").write(summary + "\n\n---\n\n" + "\n\n---\n\n".join(details) + "\n")
     pd.DataFrame(issues, columns=["check", "cell", "tab", "who", "text", "key"]).assign(
