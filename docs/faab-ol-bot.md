@@ -82,8 +82,8 @@ features:
     always_online: false
   slash_commands:
     - command: /faab-ol
-      description: Run the sheet check now, or show one cell's rows
-      usage_hint: "check | cell ROOT_ID | help"
+      description: Check the sheet now, show one cell's rows, or the bot's status
+      usage_hint: "check | cell ROOT_ID | status | help"
       should_escape: false
 oauth_config:
   scopes:
