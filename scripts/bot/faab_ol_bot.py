@@ -69,7 +69,8 @@ stays up and runs the check every day at --at (UTC, default 06:30 = the quietest
 in a fresh subprocess (so code updated with --pull, git pull --ff-only before each run, is used without a restart). A
 failed run is retried after 15, 30 and 60 minutes; tmp/faab_ol_bot/last_run.txt keeps the date of the last run, so a
 restart does not repeat that day's post; started after the day's time, it waits for the next day unless --run-now.
-Everything it does goes to the screen and to tmp/faab_ol_bot/serve.log.
+Everything it does goes to the screen and to tmp/faab_ol_bot/serve.log, which holds one UTC day: earlier days are in
+tmp/faab_ol_bot/logs/<stamp>_serve.log (kept, never deleted; ~10 KB a day).
 Time-spent page (David 2026-11-21: "Generate on Ubuntu server and have it host the page"; daily, everyone; nothing
 posted): --activity regenerates the proofreaders' editing-time page after each daily check (run_activity: CAVE edit
 log, read-only, cached so a day costs a few calls; scripts/admin/user_activity_plot.py --all), --host serves it at
@@ -665,13 +666,38 @@ def serve(a):
     utcnow = lambda: datetime.datetime.now(datetime.timezone.utc)
     me = [sys.executable, os.path.abspath(__file__)]
     source = ["--book", a.book] if a.book else ["--live"]
-    check_lock, cell_lock = threading.Lock(), threading.Lock()
+    check_lock, cell_lock, log_lock = threading.Lock(), threading.Lock(), threading.Lock()
     info = dict(started=utcnow(), manual=None, next=None)
 
+    def rotate(today):
+        """serve.log holds one UTC day (David 2026-12-04: "make the logs rotate daily"): on the first line of a new
+        day the old file moves to logs/<stamp of its first line>_serve.log; old days are kept, never deleted"""
+        if not os.path.exists(log_path):
+            return
+        first = open(log_path, encoding="utf-8").readline()
+        try:
+            t0 = datetime.datetime.strptime(first[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            t0 = datetime.datetime.fromtimestamp(os.path.getmtime(log_path), datetime.timezone.utc).replace(tzinfo=None)
+        if t0.date() >= today:
+            return
+        os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
+        dest = os.path.join(OUT, "logs", f"{t0:%Y%m%dd%H%M%St}UTC_serve.log")
+        if os.path.exists(dest):  # never overwrite: add this file's lines to it
+            with open(dest, "a", encoding="utf-8") as f:
+                f.write(open(log_path, encoding="utf-8").read())
+            os.remove(log_path)
+        else:
+            os.replace(log_path, dest)
+
     def log(msg):
-        line = f"{utcnow():%Y-%m-%d %H:%M:%S} UTC  {msg}"
+        now = utcnow()
+        line = f"{now:%Y-%m-%d %H:%M:%S} UTC  {msg}"
         print(line, flush=True)
-        open(log_path, "a", encoding="utf-8").write(line + "\n")
+        with log_lock:  # the listener's threads log too
+            rotate(now.date())
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
 
     def slot(day):
         return datetime.datetime.combine(day, datetime.time(hh, mm), tzinfo=datetime.timezone.utc)

@@ -386,6 +386,9 @@ The same lines are kept in a log file, which you can read without attaching:
 tail -n 30 ~/faab-ol-bot/tmp/faab_ol_bot/serve.log
 ```
 
+`serve.log` holds the current UTC day; at midnight UTC it moves to `~/faab-ol-bot/tmp/faab_ol_bot/logs/`, named
+after its first line's time (for example `20261204d221416tUTC_serve.log`). Old days are kept (about 10 KB each).
+
 To stop the bot: attach, then press **Ctrl+C**. Start it again with the same command (without `--run-now`); it will not
 post twice on the same day.
 
