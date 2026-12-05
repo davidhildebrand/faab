@@ -64,6 +64,7 @@ from faab import synsnap
 from faab.clients.cave import client as cave_client, throttle
 from faab.config import FIGURES, TMP
 from faab.partners import annotation as AN
+from faab.partners import people as PEOPLE
 from faab.partners import stale_notes as SN
 from faab.partners.sheet import cell_text as s, scan_book, utc_stamp
 from faab.partners.short_notes import shorten
@@ -75,7 +76,8 @@ STATUSES = ("checked", "proofread", "adequate", "review", "in progress", "stoppe
 SPELL = {"stoppped": "stopped"}
 TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe)
         "T4T5s",  # 2026-11-12, scripts/sheets/t4t5_tab.py
-        "SynCutouts")  # 2026-12-01 scripts/sheets/cutouts_tab.py (David named the tab); only trimmed / dates fixed here
+        "SynCutouts",  # 2026-12-01 scripts/sheets/cutouts_tab.py (David named the tab); only trimmed / dates fixed here
+        PEOPLE.USERS_TAB)  # 2026-12-05: who each set of initials is (faab.partners.people), rewritten from the roster
 CUTOUTS_TAB = "SynCutouts"
 EDGE_WS = re.compile(r"^[\s ]+|[\s ]+$")
 
@@ -218,6 +220,35 @@ def fix_date(v):
     return d, "text date -> date"
 
 
+def people_initials(wb, B, rows, roster=None):
+    """people as initials (David 2026-12-05: "switch the OL targets sheet to using specific initials"): every name in a
+    proofreader / checker cell becomes the person's initials through the roster (faab.partners.people; names it does
+    not know stay as written, and the bot asks about them); the Users tab follows the roster. Runs right after the rows
+    are read, so the later steps (SeaTable proofreaders added, rows of one cell merged) compare initials. Updates the
+    rows' values too. Returns (cells converted, names not in the roster) or None without a roster."""
+    roster = roster if roster is not None else PEOPLE.load()
+    if roster is None:
+        print(f"no roster ({PEOPLE.path()}): names not converted to initials, Users tab not written")
+        return None
+    resolve, n_people, unknown = PEOPLE.resolver(roster), 0, set()
+    for x in rows:
+        for col in ("proofreader", "checker"):
+            if col in x["cols"]:
+                old = s(x["values"].get(col))
+                new, unk = PEOPLE.to_initials(old, resolve)
+                unknown |= set(unk)
+                if old and new != old:
+                    B.put(x["tab"], x["row"], x["cols"][col], new, "people as initials (Users tab)")
+                    x["values"][col], n_people = new, n_people + 1
+    if PEOPLE.write_users_tab(wb, roster):
+        B.touched.add(PEOPLE.USERS_TAB)
+        B.log.append(dict(tab=PEOPLE.USERS_TAB, row="", column="", old="", new=f"{len(roster)} people",
+                          why="Users tab written from the roster"))
+    print(f"people as initials: {n_people} cells; names not in the roster: {sorted(unknown) or 'none'}; "
+          f"{PEOPLE.USERS_TAB} tab {'written' if PEOPLE.USERS_TAB in B.touched else 'unchanged'}")
+    return n_people, sorted(unknown)
+
+
 def merge_people(sheet_val, st_val):
     """sheet names + SeaTable proofreaders not already credited, as SeaTable writes them (initials are not expanded to
     names: that would be a guess); 'KT' counts as crediting 'Kristo T.'"""
@@ -253,6 +284,7 @@ def main():
     n_trim, n_cut_dates = tidy_text(wb, B)
     print(f"whitespace trimmed in {n_trim} cells; {CUTOUTS_TAB} dates set to yy-mm-dd: {n_cut_dates}")
     rows = [x for x in scan_book(wb) if x["tab"] in TABS]
+    people_initials(wb, B, rows)
     ann_diffs = []  # annotations that differ from SeaTable's label: listed, never overwritten (David 2026-11-20)
 
     # stale vs MISMATCH: one CAVE call

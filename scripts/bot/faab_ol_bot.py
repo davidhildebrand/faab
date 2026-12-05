@@ -32,6 +32,10 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 supervoxel is on a split-off piece, does not count, since it shows another cell. A sheet SeaTable
                 column that says 'present' / 'added' is quoted (the mark is stale). Needs read access to SeaTable
                 (FAAB_SEATABLE_TOKEN, below); without it the check is skipped and the summary says so
+  unknown_people  a proofreader / checker name the roster (faab.partners.people = the sheet's Users tab;
+                FAAB_OL_BOT_PEOPLE) does not know, one issue per name (David 2026-12-05: people as initials,
+                "used/enforced"); every sheet update converts the names it knows, so these are typos or new people.
+                Without a roster the check is skipped and the summary says so
 A row's cell = its root_id_curr while that is current, else the root at its xyz. Cells are named by full root ids and
 tabs, never row numbers (rows move).
 Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (private); everything else in one folder
@@ -110,6 +114,7 @@ import pandas as pd
 from faab.clients.cave import client as cave_client, roots_at_xyz, throttle
 from faab.config import TMP
 from faab.partners import annotation as AN
+from faab.partners import people as PEOPLE
 from faab.partners.reconcile import RANK, SEATABLE_STATUSES, rank
 from faab.partners.sheet import cell_text as s, utc_stamp
 
@@ -158,6 +163,7 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "types_not_in_seatable": "annotation names a type that SeaTable does not have yet: add it to SeaTable?",
     "not_in_seatable": "adequate or proofread on the sheet, but no SeaTable row is on the cell: add it to SeaTable?",
     "pr_groups": "one photoreceptor listed in more than one PR group (a photoreceptor belongs to one group only)",
+    "unknown_people": "name that is not on the Users tab (write the person's initials)",  # last: `checks` numbers stay
 }
 RENAMED = {"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
 
@@ -389,6 +395,24 @@ def check(rows, notes=None, off=()):
                             who=v.get("proofreader", ""),
                             text=f"{ref}: annotation '{ann}', SeaTable '{lab}'"))
 
+    # people as initials (David 2026-12-05): a proofreader / checker name the roster (faab.partners.people, the Users
+    # tab) does not know - the sheet update converts every name it knows, so these are new people or typos
+    roster = PEOPLE.load() if "unknown_people" not in off else None
+    if roster is None and "unknown_people" not in off and notes is not None:
+        notes.append(f"no roster ({PEOPLE.path()}), so the Users-tab name check was skipped")
+    if roster is not None:
+        resolve, where = PEOPLE.resolver(roster), collections.defaultdict(lambda: [0, set()])
+        for x in rows:
+            for col in ("proofreader", "checker"):
+                for name in PEOPLE.to_initials(x["v"].get(col, ""), resolve)[1]:
+                    where[name][0] += 1
+                    where[name][1].add(x["tab"])
+        for name, (n, tabs) in sorted(where.items()):
+            out.append(dict(check="unknown_people", key=f"unknown_people|{name}", cell="", tab=", ".join(sorted(tabs)),
+                            who="", text=f"'{name}' on {n} row{'s' if n != 1 else ''} ({', '.join(sorted(tabs))}): "
+                                         "not on the Users tab; write the person's initials, or ask the bot's owner "
+                                         "to add a new person"))
+
     # live roots: is root_id_curr current (1 call per 5,000 ids), and the root at every xyz (cached points + 1 call);
     # every CAVE call >= 2 s after the one before (2026-12-04: the 5,000-id batches went back to back)
     c = cave_client()
@@ -550,7 +574,7 @@ def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=
             continue
         block = [f"*{TITLES[k]}*" + (f" ({nn[k]} new)" if nn[k] else "")]
         for i in sorted(sel, key=lambda i: (i["key"] not in new_keys, i["tab"], i["text"]))[:max_lines]:
-            tab = "" if k in ("status", "proofreaders", "not_in_seatable") else f"{i['tab']}: "
+            tab = "" if k in ("status", "proofreaders", "not_in_seatable", "unknown_people") else f"{i['tab']}: "
             who = f" ({i['who']})" if i["who"] and k not in ("status", "proofreaders") else ""
             new = "*new* " if i["key"] in new_keys else ""
             block.append(mention(f"• {new}{tab}{i['text']}{who}", i["who"], people_map))
