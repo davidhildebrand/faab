@@ -38,9 +38,10 @@ Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (pr
 next to the code, ~/faab-ol-bot/state on the Ubuntu machine (FAAB_OL_BOT_HOME overrides): settings.json, state.json,
 last_run.txt, serve.log + logs/, reports/, activity/, cache/. Before 2026-12-04 it was tmp/faab_ol_bot (move it: see
 the guide).
-New vs old: state.json keeps the issues already reported; only new ones are listed (the counts always
-cover all open ones), and an issue that was fixed and comes back is new again. --all lists every open issue;
---no-state neither reads nor writes the state (for test runs).
+Every report lists every open issue, every day, until it is resolved (David 2026-12-05: "it should report any existing
+issues until they are resolved"); a day with none posts an all-clear. state.json keeps the last report's issues, so the
+new ones are marked *new* (and listed first) and the summary counts those resolved since; an issue that was fixed and
+comes back is new again. --no-state neither reads nor writes the state (for test runs); --all is accepted, no effect.
 Output: reports/<stamp>_message.md (the Slack text) and <stamp>_issues.tsv. With --post: the summary goes to
 the channel and the details into its thread (both as the bot). Without --post nothing leaves this computer.
 Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=value; values are never printed):
@@ -504,13 +505,18 @@ def mention(text, who, people_map):
     return text + ("  " + " ".join(f"<@{u}>" for u in ids) if ids else "")
 
 
-def compose(issues, new_keys, source, when, all_=False, max_lines=40, people_map=None, notes=(), off=()):
-    """(summary, [detail messages]) in Slack mrkdwn; `notes` = checks that could not run, `off` = checks turned off
-    (named in the summary, so readers know they are not being checked)"""
+def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=None, notes=(), off=(), resolved=0):
+    """(summary, [detail messages]) in Slack mrkdwn. Every open issue is listed, every time, until it is resolved
+    (David 2026-12-05: "it should report any existing issues until they are resolved"); the new ones (not in the last
+    report) come first in each check and are marked *new*; `resolved` = issues of the last report that are gone.
+    `notes` = checks that could not run, `off` = checks turned off (named in the summary, so readers know they are not
+    being checked). (`all_` is kept for old callers; it no longer changes anything.)"""
     n = collections.Counter(i["check"] for i in issues)
     nn = collections.Counter(i["check"] for i in issues if i["key"] in new_keys)
     head = (f"*faab-ol-bot* sheet check ({source}, {when:%Y-%m-%d %H:%M} UTC): "
-            f"{sum(nn.values())} new of {len(issues)} open issue{'s' if len(issues) != 1 else ''}")
+            f"{len(issues)} open issue{'s' if len(issues) != 1 else ''}"
+            + (f", {sum(nn.values())} of them new" if sum(nn.values()) else "")
+            + (f"; {resolved} resolved since the last report" if resolved else ""))
     lines = [head] + [f"• {TITLES[k]}: {n[k]}" + (f" ({nn[k]} new)" if nn[k] else "") for k in TITLES if n[k]]
     if not issues:
         lines.append("No open issues. :white_check_mark:")
@@ -518,14 +524,15 @@ def compose(issues, new_keys, source, when, all_=False, max_lines=40, people_map
     lines += [f"• {n}" for n in notes]
     details, chunk = [], []
     for k in TITLES:
-        sel = [i for i in issues if i["check"] == k and (all_ or i["key"] in new_keys)]
+        sel = [i for i in issues if i["check"] == k]
         if not sel:
             continue
-        block = [f"*{TITLES[k]}*" + ("" if all_ else " (new)")]
-        for i in sorted(sel, key=lambda i: (i["tab"], i["text"]))[:max_lines]:
+        block = [f"*{TITLES[k]}*" + (f" ({nn[k]} new)" if nn[k] else "")]
+        for i in sorted(sel, key=lambda i: (i["key"] not in new_keys, i["tab"], i["text"]))[:max_lines]:
             tab = "" if k in ("status", "proofreaders", "not_in_seatable") else f"{i['tab']}: "
             who = f" ({i['who']})" if i["who"] and k not in ("status", "proofreaders") else ""
-            block.append(mention(f"• {tab}{i['text']}{who}", i["who"], people_map))
+            new = "*new* " if i["key"] in new_keys else ""
+            block.append(mention(f"• {new}{tab}{i['text']}{who}", i["who"], people_map))
         if len(sel) > max_lines:
             block.append(f"• … and {len(sel) - max_lines} more")
         text = "\n".join(block)
@@ -1127,7 +1134,7 @@ def main():
     src.add_argument("--book", help="an xlsx backup of the sheet")
     src.add_argument("--live", action="store_true", help="export the live Google Sheet (service account)")
     ap.add_argument("--post", action="store_true", help="post to Slack (default: write the message to a file only)")
-    ap.add_argument("--all", action="store_true", help="list every open issue, not only new ones")
+    ap.add_argument("--all", action="store_true", help="(no effect since 2026-12-05: every open issue is always listed)")
     ap.add_argument("--no-state", action="store_true", help="neither read nor update the state file")
     ap.add_argument("--max-lines", type=int, default=40, help="issues listed per check")
     ap.add_argument("--serve", action="store_true", help="stay running and check every day at --at UTC")
@@ -1198,28 +1205,28 @@ def main():
     first = not a.no_state and not os.path.exists(state_path())
     keys = {i["key"] for i in issues}
     new_keys = keys if (first or a.no_state) else keys - seen
+    # resolved = in the last report and gone now; an issue of a check turned off since (or renamed) is not 'resolved'
+    resolved = sum(1 for k in seen - keys if RENAMED.get(k.split("|")[0], k.split("|")[0]) not in off
+                   and k.split("|")[0] not in RENAMED)
     st = settings()
     pm = people_lookup(json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"]))) \
         if os.environ.get("FAAB_OL_BOT_PEOPLE") and st["users"] else None  # 'users' switch off: nobody @mentioned
-    summary, details = compose(issues, new_keys, source, when, all_=a.all, max_lines=a.max_lines, people_map=pm,
-                               notes=notes, off=off)
+    summary, details = compose(issues, new_keys, source, when, max_lines=a.max_lines, people_map=pm, notes=notes,
+                               off=off, resolved=resolved)
     msg_path = report_path(stamp, "message.md")
     open(msg_path, "w", encoding="utf-8").write(summary + "\n\n---\n\n" + "\n\n---\n\n".join(details) + "\n")
     pd.DataFrame(issues, columns=["check", "cell", "tab", "who", "text", "key"]).assign(
         new=lambda d: d.key.isin(new_keys)).to_csv(report_path(stamp, "issues.tsv"), sep="\t", index=False)
     print(summary)  # counts only: names and root ids are in the detail messages, never printed
     print(f"message: {msg_path} ({len(details)} detail message(s))")
-    if a.post:
-        if new_keys or a.all or first:
-            to_channel = st["channel"] and os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip()
-            try:  # the owner's 'channel' switch: the channel, else the owner's DM
-                post(to_channel or owner(), summary, details)
-            except SlackError as e:
-                sys.exit(str(e))
-            print(f"posted to Slack ({'the channel' if to_channel else 'the owner only'}): summary + {len(details)} "
-                  "thread message(s)")
-        else:
-            print("nothing new: not posted")
+    if a.post:  # every check posts (David 2026-12-05): the open issues until they are resolved, else an all-clear
+        to_channel = st["channel"] and os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip()
+        try:  # the owner's 'channel' switch: the channel, else the owner's DM
+            post(to_channel or owner(), summary, details)
+        except SlackError as e:
+            sys.exit(str(e))
+        print(f"posted to Slack ({'the channel' if to_channel else 'the owner only'}): summary + {len(details)} "
+              "thread message(s)")
     if not a.no_state and a.post:  # only a real post moves the 'already reported' line; dry runs leave it
         json.dump({"updated": f"{when:%Y-%m-%d %H:%M} UTC", "open": sorted(keys)}, open(state_path(), "w"), indent=1)
         print(f"state: {len(keys)} open issues remembered in {state_path()}")

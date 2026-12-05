@@ -20,9 +20,9 @@ What it reports (cells are named by full root ids and tab names, never row numbe
 | one photoreceptor listed in more than one PR group | on the PRs tab, the same cell is a member of two or more groups. A photoreceptor belongs to one group only. Every sheet update drops the extra rows when the sheet says where the cell belongs (a worked-on group, or a 'SECOND BUNDLE; moved to group X' / 'split from group X' note); what is left is usually one root holding several photoreceptors, a merge to split |
 
 Stale `root_id_curr` values are not reported, because every sheet update replaces them with the root at the xyz.
-Each issue is posted once. The bot remembers what it posted (`state/state.json`, see "Where the bot keeps things"
-below) and lists only new issues;
-the summary line always counts all open ones.
+Every report lists every open issue, every day, until it is resolved; a day with none posts an all-clear. The bot
+remembers the last report's issues (`state/state.json`, see "Where the bot keeps things" below), so issues that are new
+since then are marked *new* and listed first, and the summary counts those resolved since the last report.
 
 **How it runs.** Like banc-bot, it is a program that stays running inside `tmux` (or `screen`) on an always-on Ubuntu
 machine. Once a day it reads the live sheet, runs the checks, and posts. It needs outgoing internet access only; no
@@ -63,9 +63,10 @@ posted.
 1. Open https://api.slack.com/apps and click **Create New App**, then **Paste a manifest** (under **From scratch**).
 2. Pick the workspace where the proofreaders are when asked. Paste the manifest below in place of the example text
    (choose YAML if there is a JSON/YAML switch), click through, check the summary, and click **Create**. The summary
-   should list five bot scopes (`chat:write` to post, `commands` for the `/faab-ol` command, `app_mentions:read` and
-   `im:history` to read @mentions of the bot and direct messages to it, `users:read` to look up member ids for
-   Part 6), two events (`app_mention`, `message.im`), and
+   should list six bot scopes (`chat:write` to post, `commands` for the `/faab-ol` command, `app_mentions:read` and
+   `im:history` to read @mentions of the bot and direct messages to it, `users:read` and `channels:read` to look up
+   member ids for Part 6, including people from other organizations in a shared channel), two events
+   (`app_mention`, `message.im`), and
    Socket Mode. Socket Mode lets the bot receive commands over a connection it opens itself, so the Ubuntu machine
    needs no open ports or public address. An app that already exists: **App Manifest** in the left menu, paste, **Save
    Changes**, then reinstall it when Slack asks (the new scopes need it).
@@ -95,6 +96,7 @@ oauth_config:
       - app_mentions:read
       - im:history
       - users:read
+      - channels:read
 settings:
   event_subscriptions:
     bot_events:
@@ -423,7 +425,7 @@ and add this line at the end, then save:
 - A failed check (for example CAVE or Google briefly down) is retried after 15, 30, and 60 minutes; after that it waits
   for the next day.
 - It never posts twice on one day, also not after a restart (`state/last_run.txt`).
-- A day with nothing new produces no post.
+- Every day it posts: all open issues (new ones marked), or an all-clear when there are none.
 - Once the Ubuntu bot is posting, do not also run `--post` from the Mac without `--no-state`: each machine keeps its
   own memory of what was posted, so both would post the same issues.
 
@@ -442,9 +444,10 @@ their SeaTable initials, with their full name and the other spellings the sheet 
 }
 ```
 
-The member ids need not be copied one by one: with the `users:read` scope (Part 2's manifest), this script reads
-Slack's member list once (read-only, nothing is sent) and fills in every id it can match by full name, next to the
-roster as `people.json.proposed`, with a short list of the uncertain and missing ones to check:
+The member ids need not be copied one by one: with the `users:read` and `channels:read` scopes (Part 2's manifest),
+this script reads the workspace's member list and the bot channel's members (people from other organizations in a
+shared channel are only found there), read-only, nothing is sent, and fills in every id it can match by full name,
+next to the roster as `people.json.proposed`, with a short list of the uncertain and missing ones to check:
 
 ```bash
 ~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/slack_people.py
@@ -614,7 +617,7 @@ next to the code, `~/faab-ol-bot/state`:
 | in `~/faab-ol-bot/state` | what it is |
 |---|---|
 | `settings.json` | the owner's switches: `channel`, `users`, and the checks turned off (Part 8) |
-| `state.json` | the issues already posted, so each is posted once |
+| `state.json` | the last report's issues, so new ones can be marked and resolved ones counted |
 | `last_run.txt` | the day of the last daily check, so a restart does not post twice |
 | `serve.log`, `logs/` | today's log, and one file per earlier day |
 | `reports/` | each check's message (`<stamp>_message.md`) and all its open issues (`<stamp>_issues.tsv`) |
