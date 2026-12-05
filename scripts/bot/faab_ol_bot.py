@@ -475,34 +475,55 @@ def check(rows, notes=None, off=()):
 
 
 def people_lookup(pm):
-    """people.json -> {initials, full name, or alias: Slack member id}. A value is either a member id ("ND": "U0...",
-    the first format) or {"name": full name, "aliases": [other spellings on the sheet], "slack": member id} (2026-12-04,
-    keyed by the person's SeaTable initials); people without a member id yet are left out"""
+    """people.json -> {initials, full name, or alias: {'slack': member id or '', 'team': on the OL team, 'key':
+    initials, 'label': 'Full Name (XX)'}}. A value is either a member id ("ND": "U0...", the first format: a team
+    member) or {"name", "aliases": [other spellings on the sheet], "slack", "teamOL"} (keyed by SeaTable initials).
+    teamOL (David 2026-12-05): only OL team members are tagged in reports and answered; people who are only pulled into
+    the sheet from SeaTable are named, never messaged ("we don't want to be sending those users messages asking for
+    changes"). A missing teamOL counts as false, so nobody is tagged until marked"""
     out = {}
     for key, v in (pm or {}).items():
         if isinstance(v, str):
-            if v.strip():
-                out[key] = v.strip()
-            continue
-        sid = str((v or {}).get("slack") or "").strip()
-        if sid:
-            for k in [key, (v or {}).get("name", "")] + list((v or {}).get("aliases") or []):
-                if k and k != "?":
-                    out[k] = sid
+            e, names = {"slack": v.strip(), "team": True, "key": key, "label": key}, [key]
+        else:
+            v = v or {}
+            name = str(v.get("name") or "").strip()
+            e = {"slack": str(v.get("slack") or "").strip(), "team": v.get("teamOL") is True, "key": key,
+                 "label": f"{name} ({key})" if name and name != "?" else key}
+            names = [key, name] + list(v.get("aliases") or [])
+        for k in names:
+            if k and k != "?":
+                out[k] = e
     return out
 
 
+def team_ids():
+    """the member ids of the OL team in FAAB_OL_BOT_PEOPLE (empty without a roster)"""
+    p = os.environ.get("FAAB_OL_BOT_PEOPLE", "").strip()
+    try:
+        return {e["slack"] for e in people_lookup(json.load(open(p))).values() if e["team"] and e["slack"]} if p else set()
+    except (OSError, ValueError):
+        return set()
+
+
 def mention(text, who, people_map):
-    """append Slack @mentions for the names in `who` ('; '- or ','-separated) that the people map knows, by exact name
-    or by initials"""
+    """for the names in `who` ('; '- or ','-separated) that the roster knows (exact spelling, else initials): tag the
+    OL team members who have a member id; name the people outside the OL team, untagged, so a team member can ask them
+    to clarify; unknown names are left as written"""
     if not people_map:
         return text
-    ids = []
+    ids, outside = [], []
     for name in (n.strip() for n in re.split(r"[;,/&]| and ", who)):
-        uid = (people_map.get(name) or people_map.get(initials(name))) if name else None
-        if uid and uid not in ids:
-            ids.append(uid)
-    return text + ("  " + " ".join(f"<@{u}>" for u in ids) if ids else "")
+        e = (people_map.get(name) or people_map.get(initials(name))) if name else None
+        if not e:
+            continue
+        if e["team"]:
+            if e["slack"] and e["slack"] not in ids:
+                ids.append(e["slack"])
+        elif e["label"] not in outside:
+            outside.append(e["label"])
+    return (text + ("  " + " ".join(f"<@{u}>" for u in ids) if ids else "")
+            + (f"  (outside the OL team: {', '.join(outside)}; ask them only to clarify)" if outside else ""))
 
 
 def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=None, notes=(), off=(), resolved=0):
@@ -871,14 +892,18 @@ def make_handler(allowed, start, ack, log):
 
 
 def may_use(user):
-    """who the listener answers: the owner always; others only with the owner's 'users' switch on, and then only the
-    members in FAAB_OL_BOT_ADMINS when that is set (anyone in the workspace when it is not)"""
+    """who the listener answers: the owner always; others only with the owner's 'users' switch on, and then: the
+    members in FAAB_OL_BOT_ADMINS when that is set, else the OL team of the roster (teamOL true; David 2026-12-05: the
+    people only pulled in from SeaTable are not to be messaged), else (no roster) anyone in the workspace"""
     if user and user == owner():
         return True
     if not user or not settings()["users"]:
         return False
     admins = {u.strip() for u in os.environ.get("FAAB_OL_BOT_ADMINS", "").split(",") if u.strip()}
-    return not admins or user in admins
+    if admins:
+        return user in admins
+    team = team_ids()
+    return user in team if team else True
 
 
 def listen(start, log):

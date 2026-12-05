@@ -439,10 +439,16 @@ their SeaTable initials, with their full name and the other spellings the sheet 
 
 ```json
 {
-  "ND": {"name": "Full Name", "aliases": ["Nandita D.", "Nandita D", "Nanditaa"], "slack": "U0123ABCDEF"},
-  "DR": {"name": "Full Name", "aliases": ["Dorfam R.", "Dorfam R"], "slack": "U0456GHIJKL"}
+  "ND": {"name": "Full Name", "aliases": ["Nandita D.", "Nandita D", "Nanditaa"], "slack": "U0123ABCDEF", "teamOL": true},
+  "MG": {"name": "Full Name", "aliases": [], "slack": "U0456GHIJKL", "teamOL": false}
 }
 ```
+
+`teamOL` says whether the person is on the optic-lobe team. Only team members are tagged in reports (and, with
+`users` on, answered by the bot, Part 8). People outside the team, for example proofreaders whose names reach the sheet
+only from SeaTable, are never messaged: a report line that involves them names them, untagged, with "outside the OL
+team: ...; ask them only to clarify", so a team member can ask them if needed. Without `teamOL: true` a person counts
+as outside the team.
 
 The member ids need not be copied one by one: with the `users:read` and `channels:read` scopes (Part 2's manifest),
 this script reads the workspace's member list and the bot channel's members (people from other organizations in a
@@ -454,6 +460,14 @@ next to the roster as `people.json.proposed`, with a short list of the uncertain
 ```
 
 Check the list it prints, then `mv ~/.config/faab-ol-bot/people.json.proposed ~/.config/faab-ol-bot/people.json`.
+
+A second script (offline) links each person to their CAVE user ids, the ones on the time-spent page (Part 7), fills in
+the full name of a code whose letters are a CAVE user's initials (MFM = three words), and sets who is on the OL team;
+it also lists the CAVE editors in no entry. Same pattern, a `.proposed` file to check and rename:
+
+```bash
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/roster_update.py --team ND DR --not-team MG
+```
 One id by hand: it is on each Slack profile (click the person, the **⋮** menu, **Copy member ID**). A name on the sheet is
 matched by its exact spelling (key, full name, or an alias), else by its initials (first and last word: `Nandita D`
 and `Nandita D.` are both `ND`). People without a `"slack"` id yet are simply not tagged. (The first format,
@@ -675,8 +689,9 @@ As in banc-bot, the answer comes in the same direct-message conversation, a long
 and messages inside threads are not read. Answers to `/faab-ol` and @mentions also come as a direct message, never in
 a channel.
 
-**Who it answers.** The owner always. Others only while `users` is on: everyone in the workspace, or, with this line
-in `~/.config/faab-ol-bot/env`, only these members (comma-separated):
+**Who it answers.** The owner always. Others only while `users` is on: the OL team (`teamOL: true` in
+`people.json`, Part 6; without a roster, everyone in the workspace), or, with this line in
+`~/.config/faab-ol-bot/env`, only these members (comma-separated):
 
 ```text
 FAAB_OL_BOT_ADMINS=U0123ABCDEF,U0456GHIJKL
