@@ -473,6 +473,24 @@ def check(rows, notes=None, off=()):
     return out
 
 
+def people_lookup(pm):
+    """people.json -> {initials, full name, or alias: Slack member id}. A value is either a member id ("ND": "U0...",
+    the first format) or {"name": full name, "aliases": [other spellings on the sheet], "slack": member id} (2026-12-04,
+    keyed by the person's SeaTable initials); people without a member id yet are left out"""
+    out = {}
+    for key, v in (pm or {}).items():
+        if isinstance(v, str):
+            if v.strip():
+                out[key] = v.strip()
+            continue
+        sid = str((v or {}).get("slack") or "").strip()
+        if sid:
+            for k in [key, (v or {}).get("name", "")] + list((v or {}).get("aliases") or []):
+                if k and k != "?":
+                    out[k] = sid
+    return out
+
+
 def mention(text, who, people_map):
     """append Slack @mentions for the names in `who` ('; '- or ','-separated) that the people map knows, by exact name
     or by initials"""
@@ -1181,8 +1199,8 @@ def main():
     keys = {i["key"] for i in issues}
     new_keys = keys if (first or a.no_state) else keys - seen
     st = settings()
-    pm = json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"])) if os.environ.get("FAAB_OL_BOT_PEOPLE") and st["users"] \
-        else None  # 'users' switch off: nobody else is @mentioned
+    pm = people_lookup(json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"]))) \
+        if os.environ.get("FAAB_OL_BOT_PEOPLE") and st["users"] else None  # 'users' switch off: nobody @mentioned
     summary, details = compose(issues, new_keys, source, when, all_=a.all, max_lines=a.max_lines, people_map=pm,
                                notes=notes, off=off)
     msg_path = report_path(stamp, "message.md")

@@ -63,8 +63,9 @@ posted.
 1. Open https://api.slack.com/apps and click **Create New App**, then **Paste a manifest** (under **From scratch**).
 2. Pick the workspace where the proofreaders are when asked. Paste the manifest below in place of the example text
    (choose YAML if there is a JSON/YAML switch), click through, check the summary, and click **Create**. The summary
-   should list four bot scopes (`chat:write` to post, `commands` for the `/faab-ol` command, `app_mentions:read` and
-   `im:history` to read @mentions of the bot and direct messages to it), two events (`app_mention`, `message.im`), and
+   should list five bot scopes (`chat:write` to post, `commands` for the `/faab-ol` command, `app_mentions:read` and
+   `im:history` to read @mentions of the bot and direct messages to it, `users:read` to look up member ids for
+   Part 6), two events (`app_mention`, `message.im`), and
    Socket Mode. Socket Mode lets the bot receive commands over a connection it opens itself, so the Ubuntu machine
    needs no open ports or public address. An app that already exists: **App Manifest** in the left menu, paste, **Save
    Changes**, then reinstall it when Slack asks (the new scopes need it).
@@ -93,6 +94,7 @@ oauth_config:
       - commands
       - app_mentions:read
       - im:history
+      - users:read
 settings:
   event_subscriptions:
     bot_events:
@@ -429,24 +431,32 @@ and add this line at the end, then save:
 
 ## Part 6 (optional): @mention the proofreaders
 
-The bot can tag the people whose rows have issues. Make a file mapping the names (or initials) used in the sheet to
-Slack member ids. A member id is on each Slack profile: click the person, the **⋮** menu, **Copy member ID**. On the
-Ubuntu machine:
-
-```bash
-nano ~/.config/faab-ol-bot/people.json
-```
+With the owner's `users` switch on (Part 8), the bot can tag the people whose rows have issues. It needs a file
+mapping each person to their Slack member id: `~/.config/faab-ol-bot/people.json`, one entry per person, keyed by
+their SeaTable initials, with their full name and the other spellings the sheet uses:
 
 ```json
 {
-  "ND": "U0123ABCDEF",
-  "DR": "U0456GHIJKL",
-  "EB": "U0789MNOPQR"
+  "ND": {"name": "Full Name", "aliases": ["Nandita D.", "Nandita D", "Nanditaa"], "slack": "U0123ABCDEF"},
+  "DR": {"name": "Full Name", "aliases": ["Dorfam R.", "Dorfam R"], "slack": "U0456GHIJKL"}
 }
 ```
 
-Initials are taken from the first and last word of a name (`Nandita D` and `Nandita D.` are both `ND`). Then add a
-line to `~/.config/faab-ol-bot/env` (with your user name):
+The member ids need not be copied one by one: with the `users:read` scope (Part 2's manifest), this script reads
+Slack's member list once (read-only, nothing is sent) and fills in every id it can match by full name, next to the
+roster as `people.json.proposed`, with a short list of the uncertain and missing ones to check:
+
+```bash
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/slack_people.py
+```
+
+Check the list it prints, then `mv ~/.config/faab-ol-bot/people.json.proposed ~/.config/faab-ol-bot/people.json`.
+One id by hand: it is on each Slack profile (click the person, the **⋮** menu, **Copy member ID**). A name on the sheet is
+matched by its exact spelling (key, full name, or an alias), else by its initials (first and last word: `Nandita D`
+and `Nandita D.` are both `ND`). People without a `"slack"` id yet are simply not tagged. (The first format,
+`"ND": "U0123ABCDEF"`, still works.) The file holds names and ids, so it stays out of the repository: keep it next to
+the env file, readable only by you (`chmod 600`), and point the bot at it in `~/.config/faab-ol-bot/env` (with your
+user name):
 
 ```text
 FAAB_OL_BOT_PEOPLE=/home/USER/.config/faab-ol-bot/people.json

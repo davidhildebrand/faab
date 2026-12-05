@@ -680,6 +680,19 @@ def apply(A, out_path):
         if upd or n_removed or n_added or title_upd:
             changed_tabs.append(tab)
         print(f"{tab}: {sum(1 for q in upd if upd[q])} rows updated, {n_removed} removed, {n_added} added", flush=True)
+    # PRg1toT4T5's top title says when its blocks were last recounted (David 2026-12-04: "refresh the date each
+    # update"): '... both blocks recounted at every sheet update, last YYYY-MM-DD' -> today (UTC); this step is the
+    # recount, so the date is true whenever it runs
+    if "PRg1toT4T5" in wb.sheetnames and isinstance(wb["PRg1toT4T5"]["A1"].value, str):
+        c = wb["PRg1toT4T5"]["A1"]
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        new = re.sub(r"\blast \d{4}-\d{2}-\d{2}\b", f"last {today}", c.value)
+        if new != c.value:
+            log.append(dict(tab="PRg1toT4T5", row=1, root="", column="title", old=c.value, new=new,
+                            why="recount date"))
+            c.value = new
+            if "PRg1toT4T5" not in changed_tabs:
+                changed_tabs.append("PRg1toT4T5")
     wb.save(out_path)
     pd.DataFrame(log).to_csv(fig(f"{utc_stamp()}_membership_changes_cells.tsv"), sep="\t", index=False)
     print(f"changed tabs: {' '.join(changed_tabs)}")
