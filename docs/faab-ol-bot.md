@@ -18,6 +18,7 @@ What it reports (cells are named by full root ids and tab names, never row numbe
 | annotation differs from SeaTable's: which one is right? | the row's `annotation` and the SeaTable label in its own `SeaTable` column name different types, e.g. `L5` vs `ol_intrinsic / visual / Mi`. The sheet update never overwrites an annotation, so the annotator settles it |
 | annotation names a type that SeaTable does not have yet: add it to SeaTable? | the annotation is more specific than SeaTable, e.g. `Tm` where SeaTable says only `ol_intrinsic / visual`, or `L2?` where SeaTable says `LMC`. An older or shorter copy of SeaTable's label (e.g. `Mi` for `ol_intrinsic / visual / Mi`) is not reported |
 | adequate or proofread on the sheet, but no SeaTable row is on the cell: add it to SeaTable? | a cell marked adequate, complete, proofread, or checked on any row (also inside a list such as `needs_extending; adequate`) that has no SeaTable row: no row's supervoxel is on the cell today. A SeaTable row that stores an old root id, or whose supervoxel sits on a piece that was split off, belongs to another cell, so it does not count. When the row's own `SeaTable` column still says `present` or `added`, the message quotes it, because that mark is out of date. Needs read access to SeaTable (Part 3b); without it this check is skipped and the summary says so |
+| status on the sheet differs from SeaTable's: which one is right? (the next sheet update copies SeaTable's) | a cell that SeaTable has, where a sheet row's `status` is not SeaTable's, e.g. `in progress` on the sheet and `adequate` in SeaTable. Compared as sets of words, so case and order don't matter (`adequate; needs_extending` = `needs_extending, adequate`). A SeaTable row with no status counts as a difference. Blank, NEW, NEW-DUP, and candidate are not reported, because the update fills them. Every sheet update copies SeaTable's status to the sheet, so if the sheet is right, change SeaTable. Same SeaTable read as the check above |
 | one photoreceptor listed in more than one PR group | on the PRs tab, the same cell is a member of two or more groups. A photoreceptor belongs to one group only. Every sheet update drops the extra rows when the sheet says where the cell belongs (a worked-on group, or a 'SECOND BUNDLE; moved to group X' / 'split from group X' note); what is left is usually one root holding several photoreceptors, a merge to split |
 
 Stale `root_id_curr` values are not reported, because every sheet update replaces them with the root at the xyz.
@@ -232,8 +233,9 @@ an exception; until then the bot can only check backups you download (Part 2).
 
 ## Part 3b: let the bot read SeaTable (5 minutes)
 
-The check "adequate or proofread on the sheet, but no SeaTable row is on the cell" reads SeaTable's `aedes_main` table
-once a day (one query for the supervoxel ids, then one CAVE call). Give the bot a read-only API token for the base
+The checks "adequate or proofread on the sheet, but no SeaTable row is on the cell" and "status on the sheet differs
+from SeaTable's" read SeaTable's `aedes_main` table once a day (one query for the supervoxel ids and statuses, then one
+CAVE call). Give the bot a read-only API token for the base
 that holds `aedes_main`, not your own account token.
 
 1. Open FlyTable (https://flytable.mrc-lmb.cam.ac.uk/) and open the base with the `aedes_main` table.

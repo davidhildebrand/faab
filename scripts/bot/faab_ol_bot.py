@@ -36,6 +36,12 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 FAAB_OL_BOT_PEOPLE) does not know, one issue per name (David 2026-12-05: people as initials,
                 "used/enforced"); every sheet update converts the names it knows, so these are typos or new people.
                 Without a roster the check is skipped and the summary says so
+  status_vs_seatable  a cell that SeaTable has, whose status on a sheet row differs from SeaTable's (David
+                2026-12-05: "cases where status is different from sheet to SeaTable"), one issue per cell. Statuses
+                are compared as sets of words ('adequate; needs_extending'), case and order ignored; a SeaTable row
+                with no status counts as a difference. Rows the update fills by itself (blank, NEW, NEW-DUP,
+                candidate) are not reported. The next sheet update copies SeaTable's status, so a sheet that is right
+                means SeaTable needs the change. Same SeaTable read as not_in_seatable
 A row's cell = its root_id_curr while that is current, else the root at its xyz. Cells are named by full root ids and
 tabs, never row numbers (rows move).
 Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (private); everything else in one folder
@@ -56,7 +62,7 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
   GOOGLE_APPLICATION_CREDENTIALS  optional: service-account JSON key, for a sheet NOT shared by link (shared with the
                                   service account as Viewer instead)
   FAAB_OL_BOT_PEOPLE              optional JSON {"initials or name": "Slack user id U..."} for @mentions
-  FAAB_SEATABLE_TOKEN             read-only API token of the base holding aedes_main         needed for not_in_seatable
+  FAAB_SEATABLE_TOKEN             read-only API token of the base holding aedes_main         needed for the SeaTable checks
                                   (without it, seaserpent's own SEATABLE_TOKEN is tried, still opened read-only)
   FAAB_SEATABLE_SERVER            optional, default https://flytable.mrc-lmb.cam.ac.uk/
   SLACK_APP_TOKEN                 xapp-... app-level token (scope connections:write)          needed for --listen
@@ -163,7 +169,9 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "types_not_in_seatable": "annotation names a type that SeaTable does not have yet: add it to SeaTable?",
     "not_in_seatable": "adequate or proofread on the sheet, but no SeaTable row is on the cell: add it to SeaTable?",
     "pr_groups": "one photoreceptor listed in more than one PR group (a photoreceptor belongs to one group only)",
-    "unknown_people": "name that is not on the Users tab (write the person's initials)",  # last: `checks` numbers stay
+    "unknown_people": "name that is not on the Users tab (write the person's initials)",  # new ones last: `checks`
+    "status_vs_seatable": "status on the sheet differs from SeaTable's: which one is right? (the next sheet update "
+                          "copies SeaTable's)",  # numbers stay
 }
 RENAMED = {"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
 
@@ -288,25 +296,28 @@ def done(status):
 
 
 def seatable_cells(c, t):
-    """(the live roots of every SeaTable aedes_main row, note): one read-only SeaTable query (supervoxel ids) and one
-    get_roots call; a row without a supervoxel keeps its stored root_id. On no access: (None, why), and the
-    not_in_seatable check is skipped"""
+    """({live root of a SeaTable aedes_main row: [the statuses of its rows]}, note): one read-only SeaTable query
+    (supervoxel ids, statuses) and one get_roots call; a row without a supervoxel keeps its stored root_id. On no
+    access: (None, why), and the SeaTable checks (not_in_seatable, status_vs_seatable) are skipped"""
     try:
         import seaserpent as ss
         tok = os.environ.get("FAAB_SEATABLE_TOKEN")
         tab = ss.Table("aedes_main", server=os.environ.get("FAAB_SEATABLE_SERVER", SEATABLE_SERVER), read_only=True,
                        progress=False, **({"base_token": tok} if tok else {}))
-        recs = tab.query("SELECT supervoxel_id, root_id FROM aedes_main", no_limit=True)
+        recs = tab.query("SELECT supervoxel_id, root_id, status FROM aedes_main", no_limit=True)
     except Exception as e:  # no token, no network, a changed table: skip this check only
         return None, f"SeaTable could not be read ({type(e).__name__}), so the SeaTable check was skipped"
     # exact integers: one empty cell would make a pandas column float64 and round the 17-18 digit ids
     sv = [int(v) if re.fullmatch(r"\d+", v := str(r.get("supervoxel_id") or "").strip()) and int(v) > 0 else 0
           for r in recs]
     t = throttle(t)
-    roots = {str(int(r)) for r in np.asarray(c.chunkedgraph.get_roots(np.array([v for v in sv if v], dtype=np.int64)))}
-    roots |= {str(r.get("root_id") or "").strip() for r, v in zip(recs, sv) if not v}
-    roots -= {"", "0"}
-    return roots, f"{len(recs)} SeaTable rows read"
+    live = iter(np.asarray(c.chunkedgraph.get_roots(np.array([v for v in sv if v], dtype=np.int64))))
+    roots = collections.defaultdict(list)
+    for r, v in zip(recs, sv):
+        root = str(int(next(live))) if v else str(r.get("root_id") or "").strip()
+        if root not in ("", "0"):
+            roots[root].append(str(r.get("status") or "").strip())
+    return dict(roots), f"{len(recs)} SeaTable rows read"
 
 
 def settings_path():
@@ -363,7 +374,8 @@ def find_check(arg):
 
 def check(rows, notes=None, off=()):
     """the issues: list of dicts (check, key, cell, tab, text, who); a check that could not run appends a line to
-    `notes`; checks in `off` that cost a query (not_in_seatable) are not run (the caller drops the rest)"""
+    `notes`; checks in `off` that cost a query (not_in_seatable, status_vs_seatable) are not run (the caller drops
+    the rest)"""
     out = []
     for x in rows:
         v = x["v"]
@@ -471,14 +483,14 @@ def check(rows, notes=None, off=()):
                             who=names, text=f"{cell}: groups {', '.join(map(str, grps))} ({'; '.join(cls)})"))
 
     # done on the sheet, but no SeaTable row on the cell (David 2026-11-24); every cell, also one on a single row
-    if "not_in_seatable" in off:  # turned off: no SeaTable query, no CAVE call
+    if "not_in_seatable" in off and "status_vs_seatable" in off:  # both turned off: no SeaTable query, no CAVE call
         return out
     st_cells, note = seatable_cells(c, t)
     if st_cells is None:
         if notes is not None:
             notes.append(note)
         return out
-    for cell, g in by_cell.items():
+    for cell, g in (by_cell.items() if "not_in_seatable" not in off else ()):
         dn = [x for x in g if done(x["v"].get("status", ""))]
         if not dn or cell in st_cells:
             continue
@@ -495,7 +507,33 @@ def check(rows, notes=None, off=()):
                         + (f"; the sheet still lists {', '.join(old)}" if old else "")
                         + (f"; its SeaTable column says '{marks[0][:60]}', but no SeaTable row is on this cell now"
                            if marks else "")))
+
+    # status on the sheet vs SeaTable's (David 2026-12-05): the update copies SeaTable's status, so a difference is
+    # either a SeaTable that lags the sheet (fix SeaTable) or a sheet that lags SeaTable (the update fixes it)
+    for cell, g in (by_cell.items() if "status_vs_seatable" not in off else ()):
+        if cell not in st_cells:
+            continue
+        st_words = words(st_cells[cell])
+        st_text = "; ".join(dict.fromkeys(x for x in st_cells[cell] if x)) or "no status"
+        diff = [x for x in g if x["v"].get("status", "").strip().lower() not in IGNORED_STATUS
+                and words([x["v"]["status"]]) != st_words]
+        if not diff:
+            continue
+        parts = sorted({f"{x['tab']} {x['v']['status'].strip()}"
+                        + (f" ({x['v']['proofreader'].strip()})" if x["v"].get("proofreader", "").strip() else "")
+                        for x in diff})
+        sheet_key = "/".join(sorted({"; ".join(sorted(words([x["v"]["status"]]))) for x in diff}))
+        out.append(dict(check="status_vs_seatable", key=f"status_vs_seatable|{cell}|{sheet_key}|{st_text.lower()}",
+                        cell=cell, tab=", ".join(sorted({x["tab"] for x in g})),
+                        who="; ".join(sorted({x["v"]["proofreader"].strip() for x in diff
+                                              if x["v"].get("proofreader", "").strip()})),
+                        text=f"{cell}: sheet " + " · ".join(parts) + f"; SeaTable '{st_text}'"))
     return out
+
+
+def words(statuses):
+    """status texts -> the set of their words, lowercase ('Adequate; needs_extending' -> {'adequate', 'needs_extending'})"""
+    return {w.strip().lower() for x in statuses for w in re.split(r"[;,]", str(x or "")) if w.strip()}
 
 
 def people_lookup(pm):
@@ -574,8 +612,9 @@ def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=
             continue
         block = [f"*{TITLES[k]}*" + (f" ({nn[k]} new)" if nn[k] else "")]
         for i in sorted(sel, key=lambda i: (i["key"] not in new_keys, i["tab"], i["text"]))[:max_lines]:
-            tab = "" if k in ("status", "proofreaders", "not_in_seatable", "unknown_people") else f"{i['tab']}: "
-            who = f" ({i['who']})" if i["who"] and k not in ("status", "proofreaders") else ""
+            tab = "" if k in ("status", "proofreaders", "not_in_seatable", "unknown_people", "status_vs_seatable") \
+                else f"{i['tab']}: "
+            who = f" ({i['who']})" if i["who"] and k not in ("status", "proofreaders", "status_vs_seatable") else ""
             new = "*new* " if i["key"] in new_keys else ""
             block.append(mention(f"• {new}{tab}{i['text']}{who}", i["who"], people_map))
         if len(sel) > max_lines:
