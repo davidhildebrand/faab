@@ -180,20 +180,21 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
                           "copies SeaTable's)",  # numbers stay
 }
 # each check's heading in messages (David 2026-12-06: "make the headers to each subsection more clear ... not all
-# lowercase ... clearly different subsections"); TITLES stays as the one-line explanation under it
-HEADINGS = {
-    "xyz_off_cell": "XYZ Not on the Row's Cell",
-    "status": "Unknown Status on a Cell",
-    "proofreaders": "Different People on One Cell",
-    "bad_id": "Root ID Not 18 Digits",
-    "rounded_id": "Root ID Stored as a Number",
-    "bad_xyz": "Root ID Without a Usable XYZ",
-    "annotation": "Annotation Differs from SeaTable",
-    "types_not_in_seatable": "Type SeaTable Does Not Have Yet",
-    "not_in_seatable": "Done but Not in SeaTable",
-    "pr_groups": "Photoreceptor in Several PR Groups",
-    "unknown_people": "Name Not on the Users Tab",
-    "status_vs_seatable": "Status Differs from SeaTable",
+# lowercase ... clearly different subsections", then sentence case like his examples); TITLES stays as the one-line
+# explanation under it
+HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "Incorrect `point_xyz` (not a point)")
+    "xyz_off_cell": "Incorrect `point_xyz` (location on different root_id)",
+    "status": "Incorrect `status` (not a known status word)",
+    "proofreaders": "Conflicting `proofreader` (different people on one cell)",
+    "bad_id": "Incorrect `root_id` (not 18 digits)",
+    "rounded_id": "Incorrect `root_id` (stored as a number)",
+    "bad_xyz": "Incorrect `point_xyz` (not a point)",
+    "annotation": "Conflicting `annotation` (differs from SeaTable)",
+    "types_not_in_seatable": "New `annotation` type (not in SeaTable yet)",
+    "not_in_seatable": "Proofread but not in SeaTable",
+    "pr_groups": "Photoreceptor assigned to >1 group",
+    "unknown_people": "Unknown name (not on the Users tab)",
+    "status_vs_seatable": "Conflicting `status` (differs from SeaTable)",
 }
 assert set(HEADINGS) == set(TITLES)
 RENAMED = {"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
