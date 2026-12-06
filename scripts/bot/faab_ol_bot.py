@@ -179,6 +179,23 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "status_vs_seatable": "status on the sheet differs from SeaTable's: which one is right? (the next sheet update "
                           "copies SeaTable's)",  # numbers stay
 }
+# each check's heading in messages (David 2026-12-06: "make the headers to each subsection more clear ... not all
+# lowercase ... clearly different subsections"); TITLES stays as the one-line explanation under it
+HEADINGS = {
+    "xyz_off_cell": "XYZ Not on the Row's Cell",
+    "status": "Unknown Status on a Cell",
+    "proofreaders": "Different People on One Cell",
+    "bad_id": "Root ID Not 18 Digits",
+    "rounded_id": "Root ID Stored as a Number",
+    "bad_xyz": "Root ID Without a Usable XYZ",
+    "annotation": "Annotation Differs from SeaTable",
+    "types_not_in_seatable": "Type SeaTable Does Not Have Yet",
+    "not_in_seatable": "Done but Not in SeaTable",
+    "pr_groups": "Photoreceptor in Several PR Groups",
+    "unknown_people": "Name Not on the Users Tab",
+    "status_vs_seatable": "Status Differs from SeaTable",
+}
+assert set(HEADINGS) == set(TITLES)
 RENAMED = {"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
 
 
@@ -606,21 +623,21 @@ def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=
     being checked). (`all_` is kept for old callers; it no longer changes anything.)"""
     n = collections.Counter(i["check"] for i in issues)
     nn = collections.Counter(i["check"] for i in issues if i["key"] in new_keys)
-    head = (f"*faab-ol-bot* sheet check ({source}, {when:%Y-%m-%d %H:%M} UTC): "
+    head = (f"*faab-ol-bot sheet check* ({source}, {when:%Y-%m-%d %H:%M} UTC): "
             f"{len(issues)} open issue{'s' if len(issues) != 1 else ''}"
             + (f", {sum(nn.values())} of them new" if sum(nn.values()) else "")
             + (f"; {resolved} resolved since the last report" if resolved else ""))
-    lines = [head] + [f"• {TITLES[k]}: {n[k]}" + (f" ({nn[k]} new)" if nn[k] else "") for k in TITLES if n[k]]
+    lines = [head] + [f"• *{HEADINGS[k]}*: {n[k]}" + (f" ({nn[k]} new)" if nn[k] else "") for k in TITLES if n[k]]
     if not issues:
         lines.append("No open issues. :white_check_mark:")
-    lines += [f"• turned off for now: {TITLES[k]}" for k in TITLES if k in off]
+    lines += [f"• turned off for now: *{HEADINGS[k]}*" for k in TITLES if k in off]
     lines += [f"• {n}" for n in notes]
     details, chunk = [], []
     for k in TITLES:
         sel = [i for i in issues if i["check"] == k]
         if not sel:
             continue
-        block = [f"*{TITLES[k]}*" + (f" ({nn[k]} new)" if nn[k] else "")]
+        block = [section_head(k, n[k], nn[k])]
         for i in sorted(sel, key=lambda i: (i["key"] not in new_keys, i["tab"], i["text"]))[:max_lines]:
             block.append(mention(issue_line(i, new_keys), i["who"], people_map))
         if len(sel) > max_lines:
@@ -635,6 +652,13 @@ def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=
     if details:
         lines.append("Details in the thread.")
     return "\n".join(lines), details
+
+
+def section_head(k, n, n_new=0):
+    """a check's section heading in a message: a bar, its name in bold, the counts, and its explanation in italics on
+    the next line"""
+    expl = TITLES[k][:1].upper() + TITLES[k][1:]
+    return f"*▌{HEADINGS[k]}*  ·  {n} open" + (f", {n_new} new" if n_new else "") + f"\n_{expl}_"
 
 
 def issue_line(i, new_keys):
@@ -673,7 +697,9 @@ def person_dm(label, items, new_keys, source, when, max_lines=40):
     for k in TITLES:
         sel = sorted((i for i in items if i["check"] == k), key=lambda i: (i["key"] not in new_keys, i["tab"], i["text"]))
         if sel:
-            blocks.append("\n".join([f"*{TITLES[k]}*"] + [issue_line(i, new_keys) for i in sel[:max_lines]]
+            n_new_k = sum(1 for i in sel if i["key"] in new_keys)
+            blocks.append("\n".join([section_head(k, len(sel), n_new_k)]
+                                    + [issue_line(i, new_keys) for i in sel[:max_lines]]
                                     + ([f"• … and {len(sel) - max_lines} more"] if len(sel) > max_lines else [])))
     foot = ("Each issue is listed every day until it is fixed on the sheet (or in SeaTable). Send me `cell ROOT_ID` "
             "for a cell's rows, or `help`.")
@@ -961,7 +987,7 @@ def checks_text():
     lines = ["*Checks* (`off NAME` / `on NAME` turns one off or back on; only the bot's owner can)"]
     for n, (k, title) in enumerate(TITLES.items(), 1):
         state = f"*OFF* since {off[k]['since']}" if k in off else "on"
-        lines.append(f"{n}. `{k}` {state}: {title}")
+        lines.append(f"{n}. *{HEADINGS[k]}* (`{k}`, {state}): {title}")
     return "\n".join(lines)
 
 
