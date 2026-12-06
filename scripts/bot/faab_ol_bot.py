@@ -542,7 +542,8 @@ def people_lookup(pm):
     member) or {"name", "aliases": [other spellings on the sheet], "slack", "teamOL"} (keyed by SeaTable initials).
     teamOL (David 2026-12-05): only OL team members are tagged in reports and answered; people who are only pulled into
     the sheet from SeaTable are named, never messaged ("we don't want to be sending those users messages asking for
-    changes"). A missing teamOL counts as false, so nobody is tagged until marked"""
+    changes"). A missing teamOL counts as false, so nobody is tagged until marked; teamOL "partly" (David 2026-12-06:
+    Paul Tang is "kind of in between") counts as team here"""
     out = {}
     for key, v in (pm or {}).items():
         if isinstance(v, str):
@@ -550,7 +551,7 @@ def people_lookup(pm):
         else:
             v = v or {}
             name = str(v.get("name") or "").strip()
-            e = {"slack": str(v.get("slack") or "").strip(), "team": v.get("teamOL") is True, "key": key,
+            e = {"slack": str(v.get("slack") or "").strip(), "team": PEOPLE.on_team(v), "key": key,
                  "label": f"{name} ({key})" if name and name != "?" else key}
             names = [key, name] + list(v.get("aliases") or [])
         for k in names:
@@ -956,7 +957,7 @@ def make_handler(allowed, start, ack, log):
 
 def may_use(user):
     """who the listener answers: the owner always; others only with the owner's 'users' switch on, and then: the
-    members in FAAB_OL_BOT_ADMINS when that is set, else the OL team of the roster (teamOL true; David 2026-12-05: the
+    members in FAAB_OL_BOT_ADMINS when that is set, else the OL team of the roster (teamOL true or "partly"; David 2026-12-05: the
     people only pulled in from SeaTable are not to be messaged), else (no roster) anyone in the workspace"""
     if user and user == owner():
         return True

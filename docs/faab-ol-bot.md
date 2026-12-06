@@ -451,7 +451,8 @@ their SeaTable initials, with their full name and the other spellings the sheet 
 `users` on, answered by the bot, Part 8). People outside the team, for example proofreaders whose names reach the sheet
 only from SeaTable, are never messaged: a report line that involves them names them, untagged, with "outside the OL
 team: ...; ask them only to clarify", so a team member can ask them if needed. Without `teamOL: true` a person counts
-as outside the team.
+as outside the team. `"teamOL": "partly"` is for someone in between: the sheet's Users tab says "partly", and the bot
+treats them like a team member (tagged, answered). `roster_update.py --partly KEY` sets it.
 
 The member ids need not be copied one by one: with the `users:read` and `channels:read` scopes (Part 2's manifest),
 this script reads the workspace's member list and the bot channel's members (people from other organizations in a
@@ -692,7 +693,7 @@ As in banc-bot, the answer comes in the same direct-message conversation, a long
 and messages inside threads are not read. Answers to `/faab-ol` and @mentions also come as a direct message, never in
 a channel.
 
-**Who it answers.** The owner always. Others only while `users` is on: the OL team (`teamOL: true` in
+**Who it answers.** The owner always. Others only while `users` is on: the OL team (`teamOL: true` or `"partly"` in
 `people.json`, Part 6; without a roster, everyone in the workspace), or, with this line in
 `~/.config/faab-ol-bot/env`, only these members (comma-separated):
 

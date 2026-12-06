@@ -8,10 +8,11 @@ For each roster entry (keyed by SeaTable initials) the CAVE ids whose name is
     Mohd Freezely Mazri); the name is filled in                                                        -> sure
   - the same first and last word as the full name (Mohd Mazri = Mohd Freezely Mazri), or only the first
     name when CAVE has nothing more ('Aleyna' for Aleyna Salem)                                        -> probable
-go into "cave": [ids] (ids already there are kept). --team KEY ... / --not-team KEY ... set "teamOL" true / false.
+go into "cave": [ids] (ids already there are kept). --team KEY ... / --not-team KEY ... set "teamOL" true / false;
+--partly KEY ... sets "partly" (in between: 'partly' on the Users tab, still tagged by the bot; David 2026-12-06).
 The result is written next to the roster as people.json.proposed (the roster itself is unchanged); the CAVE editors
 who are in no roster entry are listed. Usage:
-  roster_update.py [--roster PATH] [--names CSV] [--team KEY ...] [--not-team KEY ...]
+  roster_update.py [--roster PATH] [--names CSV] [--team KEY ...] [--not-team KEY ...] [--partly KEY ...]
   (defaults: ~/.config/faab-ol-bot/people.json; the newest figures/misc/*_cave_user_names.csv, else the bot's
   state/activity/cave_user_names.csv)"""
 import argparse
@@ -65,6 +66,7 @@ def main(argv=None):
     ap.add_argument("--names")
     ap.add_argument("--team", nargs="*", default=[])
     ap.add_argument("--not-team", nargs="*", default=[])
+    ap.add_argument("--partly", nargs="*", default=[])
     ap.add_argument("--patch", help="a JSON file {KEY: {field: value}} applied first: a new KEY adds a person; 'name' "
                     "replaces the name (the old one becomes an alias); 'aliases' and 'cave' ids are added to the lists "
                     "(ids of accounts not in the names file: no Aedes edits in its window)")
@@ -90,7 +92,7 @@ def main(argv=None):
     c = pd.read_csv(names, dtype=str).fillna("")
     cave = [(str(u), n.strip()) for u, n in zip(c["user"], c["name"]) if n.strip()]
     print(f"{len(roster)} people in {a.roster}; {len(cave)} CAVE users in {names}")
-    unknown = [k for k in a.team + a.not_team if k not in roster]
+    unknown = [k for k in a.team + a.not_team + a.partly if k not in roster]
     if unknown:
         sys.exit(f"not in the roster: {', '.join(unknown)}")
     used, report = set(), []
@@ -113,15 +115,18 @@ def main(argv=None):
             e["teamOL"] = True
         if key in a.not_team:
             e["teamOL"] = False
+        if key in a.partly:
+            e["teamOL"] = "partly"
     out = a.roster + ".proposed"
     with open(out, "w") as f:
         f.write("{\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in roster.items())
                 + "\n}\n")
     os.chmod(out, 0o600)
     n_team = sum(1 for v in roster.values() if v.get("teamOL") is True)
+    n_part = sum(1 for v in roster.values() if v.get("teamOL") == "partly")
     n_not = sum(1 for v in roster.values() if v.get("teamOL") is False)
     print(f"CAVE ids on {sum(1 for v in roster.values() if v.get('cave'))} people; teamOL: {n_team} on the team, "
-          f"{n_not} not, {len(roster) - n_team - n_not} not set (= not on the team)")
+          f"{n_part} partly, {n_not} not, {len(roster) - n_team - n_part - n_not} not set (= not on the team)")
     if report:
         print("check these:")
         print("\n".join(report))

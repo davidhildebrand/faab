@@ -3,7 +3,8 @@
 shows which initials go with which users").
 
 The roster is people.json, keyed by each person's SeaTable initials: {"ND": {"name": full name, "aliases": [other
-spellings], "slack": member id, "cave": [CAVE user ids], "teamOL": bool}}. It holds names and ids, so it is NOT in this
+spellings], "slack": member id, "cave": [CAVE user ids], "teamOL": true / "partly" / false}} ("partly", David
+2026-12-06: Paul Tang is "kind of in between": the Users tab says 'partly', the bot treats him as team). It holds names and ids, so it is NOT in this
 repository: ~/.config/faab-ol-bot/people.json (or the path in FAAB_OL_BOT_PEOPLE), the same file the bot uses.
 
 A name on the sheet resolves to a person when it is (case, dots, extra spaces ignored) their initials, full name, or an
@@ -22,8 +23,8 @@ SPLIT = re.compile(r"\s*[;,/&]\s*|\s+and\s+")
 WORD = re.compile(r"[A-Za-zÀ-ÿ]+")
 USERS_TAB = "Users"
 USERS_NOTE = ("People on this sheet. In the proofreader and checker columns, write each person as their initials "
-              "(the sheet update converts other spellings it knows). OL team = works on the optic-lobe targets; "
-              "the others appear because SeaTable lists them.")
+              "(the sheet update converts other spellings it knows). OL team = works on the optic-lobe targets "
+              "(partly = in between); the others appear because SeaTable lists them.")
 
 
 def path():
@@ -133,9 +134,20 @@ def write_users_tab(wb, roster):
     return True
 
 
+def team_label(e):
+    """'yes' (teamOL true), 'partly' (teamOL "partly"), or 'no' (false or not set)"""
+    v = e.get("teamOL")
+    return "yes" if v is True else ("partly" if str(v).strip().lower() == "partly" else "no")
+
+
+def on_team(e):
+    """tagged and answered by the bot: the OL team, and the people who are partly on it"""
+    return team_label(e) in ("yes", "partly")
+
+
 def users_rows(roster):
-    """the Users tab's rows: (initials, full name, 'yes' / 'no' for the OL team); the OL team first, then the others,
-    each by name"""
-    rows = [(k, (e.get("name") if e.get("name") not in (None, "", "?") else ""), "yes" if e.get("teamOL") is True else "no")
-            for k, e in roster.items()]
-    return sorted(rows, key=lambda r: (r[2] != "yes", r[1].lower() or r[0].lower()))
+    """the Users tab's rows: (initials, full name, 'yes' / 'partly' / 'no' for the OL team); the OL team first, then
+    'partly', then the others, each by name"""
+    rows = [(k, (e.get("name") if e.get("name") not in (None, "", "?") else ""), team_label(e)) for k, e in roster.items()]
+    order = {"yes": 0, "partly": 1, "no": 2}
+    return sorted(rows, key=lambda r: (order[r[2]], r[1].lower() or r[0].lower()))
