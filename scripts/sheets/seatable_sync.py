@@ -10,7 +10,11 @@ Rules (David, 2026-10-30):
     (or has no SeaTable status) go from 'checked' to 'adequate', and the checker / chk_date columns keep the check.
     --reconcile gives every row of a cell its SeaTable status (the best-status ranking only for cells without one);
   - proofreader: the sheet's names, plus every SeaTable proofreader not already credited, as SeaTable writes them
-    (initials matching a credited sheet name, e.g. KT for Kristo T., count as credited);
+    (initials matching a credited sheet name, e.g. KT for Kristo T., count as credited); since 2026-12-05 every
+    proofreader / checker name is written as the person's initials (faab.partners.people, the Users tab);
+  - --clear-fill RGB ...: a one-off removal of a fill color from the tracking tabs (not SynCutouts, whose top-4 light
+    green David asked for), e.g. the old light-green row highlights (David 2026-12-05: "Get rid of green highlighting
+    if it doesn't serve a clear purpose anymore");
   - SeaTable column: '<mark>: <SeaTable label>' (label = superclass / class / subclass / subsubclass / type), mark
     'added' (or 'added (AK)') where the sheet said our team added it, else 'present' (also for NEW / NEW-DUP rows);
   - annotation: SeaTable's label, as the SeaTable column shows it, where SeaTable agrees with the sheet - a blank
@@ -32,9 +36,10 @@ earlier 'xyz off the cell' flag and the proofreader's 'resolved' reply go when t
 (highlight cleared), replies / reports of work done ('xyz coordinates and link updated') once the point is checked on
 the cell, 'X ..., not merged' once X's rows are on the same cell, 'missing soma' notes when the cell carries one
 nucleus now (nucleus table mapped to today's roots; --no-stale-notes skips it);
-'added' typed into checker moves to SeaTable; dates typed day-month-year (2020-10-26 for 20-10-2026, text 27-10-26)
+'added' typed into checker or link moves to SeaTable; dates typed day-month-year (2020-10-26 for 20-10-2026, text 27-10-26)
 are corrected; text dates become dates and other text in date columns moves to notes. Hand edits (--edits JSON:
-tab, row or root, column, value, optional append; column 'fill' with value clear / highlight) are applied next. --reconcile then brings the
+tab, row or root, column, value, optional append; column 'fill' with value clear / highlight; column may be a number
+for a cell under no header) are applied next. --reconcile then brings the
 rows of one live cell in line (faab.partners.reconcile, David 2026-10-31: same-block rows of a correctly merged cell
 collapse into one, every row of a cell takes the best status and carries the same notes; --sizes = a
 cell_consistency.py TSV, whose L2 chunk counts say which fragment-noted cells are whole now). --left-rows adds the
@@ -43,7 +48,8 @@ CAVE read-only: one is_latest_roots call (+ with --reconcile, a synapse recount 
 snapshot, faab.synsnap, with its CAVE catch-up to now). Writes
 figures/<stamp>_FAABopticlobetargets-<tab>.xlsx per changed tab, the full workbook in tmp/, and
 figures/<stamp>_seatable_sync_changes.tsv (every changed cell with the reason; row numbers before collapsing).
-Usage: seatable_sync.py BOOK.xlsx [--edits E.json] [--reconcile --sizes C.tsv] [--left-rows L.tsv --left-link URL]"""
+Usage: seatable_sync.py BOOK.xlsx [--edits E.json] [--reconcile --sizes C.tsv] [--left-rows L.tsv --left-link URL]
+       [--clear-fill FFD9EAD3 ...]"""
 import argparse
 import copy
 import datetime
@@ -138,6 +144,7 @@ def seatable_mark(cur):
 class Book:
     def __init__(self, wb):
         self.wb, self.log, self.touched = wb, [], set()
+        self.resolve = None  # name -> initials, set by people_initials (faab.partners.people)
         self._hdr = {}  # tab -> (max_row when mapped, {row: header row at or above it})
 
     def put(self, tab, r, c, new, why):
@@ -150,6 +157,9 @@ class Book:
         if same:
             return
         cell.value = new if new != "" else None
+        h = cell.hyperlink  # 2026-12-05: a cell emptied / rewritten loses the link the sheet export attached to it;
+        if h is not None and (not s(new) or (h.target or "") not in s(new)):  # left on, openpyxl writes its bare
+            cell.hyperlink = None  # address back as the text ('https://spelunker.cave-explorer.org/')
         if isinstance(new, datetime.datetime):
             cell.number_format = T.DATE_FMT
         self.log.append(dict(tab=tab, row=r, column=s(self.wb[tab].cell(self.header_row(tab, r), c).value) or c,
@@ -231,6 +241,9 @@ def people_initials(wb, B, rows, roster=None):
         print(f"no roster ({PEOPLE.path()}): names not converted to initials, Users tab not written")
         return None
     resolve, n_people, unknown = PEOPLE.resolver(roster), 0, set()
+    B.resolve = resolve
+    for line in PEOPLE.collisions(roster):  # never converted (David 2026-12-05: careful about collisions)
+        print(f"roster ambiguity, not converted: {line}")
     for x in rows:
         for col in ("proofreader", "checker"):
             if col in x["cols"]:
@@ -247,6 +260,46 @@ def people_initials(wb, B, rows, roster=None):
     print(f"people as initials: {n_people} cells; names not in the roster: {sorted(unknown) or 'none'}; "
           f"{PEOPLE.USERS_TAB} tab {'written' if PEOPLE.USERS_TAB in B.touched else 'unchanged'}")
     return n_people, sorted(unknown)
+
+
+def clear_fill(wb, B, colors):
+    """a one-off removal of fill colors from the tracking tabs (David 2026-12-05: "Get rid of green highlighting if it
+    doesn't serve a clear purpose anymore"); SynCutouts keeps its top-4 light green (David asked for it 2026-12-01).
+    One log line per row"""
+    want = {c.upper() if len(c) == 8 else "FF" + c.upper().lstrip("#") for c in colors}
+    n_rows = 0
+    for tab in TABS:
+        if tab == CUTOUTS_TAB or tab not in wb.sheetnames:
+            continue
+        ws = wb[tab]
+        for row in ws.iter_rows():
+            hit = [c for c in row if c.fill is not None and c.fill.fill_type == "solid"
+                   and isinstance(c.fill.fgColor.rgb, str) and c.fill.fgColor.rgb.upper() in want]
+            if hit:
+                old = sorted({c.fill.fgColor.rgb for c in hit})
+                for c in hit:
+                    c.fill = PatternFill(fill_type=None)
+                B.log.append(dict(tab=tab, row=row[0].row, column="fill", old=", ".join(old), new="none",
+                                  why=f"fill removed ({len(hit)} cells; --clear-fill)"))
+                B.touched.add(tab)
+                n_rows += 1
+    print(f"fill removed ({', '.join(sorted(want))}): {n_rows} rows")
+    return n_rows
+
+
+def ghost_links(wb, B):
+    """every update (2026-12-05): a cell whose text is only the bare address of its own hyperlink (the export keeps
+    'https://spelunker.cave-explorer.org/' as target and the '#!...' part as location) is a link left behind on a cell
+    someone or an earlier update emptied; Google Sheets shows that bare address. Emptied, link removed. Returns n."""
+    n = 0
+    for tab in [t for t in TABS if t in wb.sheetnames]:
+        for row in wb[tab].iter_rows():
+            for c in row:
+                h = c.hyperlink
+                if h is not None and h.location and s(c.value) and s(c.value) == s(h.target):
+                    B.put(tab, c.row, c.column, "", "a link left on an emptied cell removed")
+                    n += 1
+    return n
 
 
 def merge_people(sheet_val, st_val):
@@ -272,6 +325,8 @@ def main():
     ap.add_argument("--sizes")
     ap.add_argument("--no-stale-notes", action="store_true", help="skip faab.partners.stale_notes (no nucleus lookup)")
     ap.add_argument("--export", nargs="*", default=[], help="tabs exported even when this run did not change them")
+    ap.add_argument("--clear-fill", nargs="+", default=[], metavar="RGB",
+                    help="remove these fill colors (e.g. FFD9EAD3) from the tracking tabs, not SynCutouts (one-off)")
     ap.add_argument("--baseline", help="David's backup the update started from: a tab identical to it there is not "
                                        "exported (David 2026-11-29: \"Don't export if unchanged\")")
     a = ap.parse_args()
@@ -282,9 +337,12 @@ def main():
     wb = openpyxl.load_workbook(a.book)
     B = Book(wb)
     n_trim, n_cut_dates = tidy_text(wb, B)
-    print(f"whitespace trimmed in {n_trim} cells; {CUTOUTS_TAB} dates set to yy-mm-dd: {n_cut_dates}")
+    print(f"whitespace trimmed in {n_trim} cells; {CUTOUTS_TAB} dates set to yy-mm-dd: {n_cut_dates}; "
+          f"links left on emptied cells removed: {ghost_links(wb, B)}")
     rows = [x for x in scan_book(wb) if x["tab"] in TABS]
     people_initials(wb, B, rows)
+    if a.clear_fill:
+        clear_fill(wb, B, a.clear_fill)
     ann_diffs = []  # annotations that differ from SeaTable's label: listed, never overwritten (David 2026-11-20)
 
     # stale vs MISMATCH: one CAVE call
@@ -351,10 +409,11 @@ def main():
             sv = s(wb[tab].cell(r, col("SeaTable")).value)
             if sv == "ADDED" or (sv.startswith("=IFERROR") and '"added"' in sv):
                 B.put(tab, r, col("SeaTable"), "added", "SeaTable mark spelling / formula leftover")
-        if v.get("checker", "").lower() == "added" and col("SeaTable"):
-            if not s(wb[tab].cell(r, col("SeaTable")).value):
-                B.put(tab, r, col("SeaTable"), "added", "'added' was typed into checker")
-            B.put(tab, r, cols["checker"], "", "'added' was typed into checker")
+        for typed in ("checker", "link"):  # link: 2026-12-05 (two PRg1toT4T5 rows, the link pushed one column right)
+            if s(v.get(typed, "")).lower() == "added" and col("SeaTable"):
+                if not s(wb[tab].cell(r, col("SeaTable")).value):
+                    B.put(tab, r, col("SeaTable"), "added", f"'added' was typed into {typed}")
+                B.put(tab, r, cols[typed], "", f"'added' was typed into {typed}")
         for name, cc in cols.items():
             if name.endswith("date"):
                 new, why = fix_date(wb[tab].cell(r, cc).value)
@@ -399,8 +458,10 @@ def main():
                 B.put(tab, r, cols["status"], "; ".join(sts), "SeaTable status")
                 st = "; ".join(sts)
             if "proofreader" in cols and mm["st_proofreader"]:
-                B.put(tab, r, cols["proofreader"], merge_people(v.get("proofreader", ""), mm["st_proofreader"]),
-                      "SeaTable proofreaders added")
+                merged = merge_people(v.get("proofreader", ""), mm["st_proofreader"])
+                if B.resolve is not None:  # SeaTable's names as initials too
+                    merged = PEOPLE.to_initials(merged, B.resolve)[0]
+                B.put(tab, r, cols["proofreader"], merged, "SeaTable proofreaders added")
             label = "; ".join(t for t in dict.fromkeys(x.strip() for x in mm["st_label"].split(";")) if t)
             if "annotation" in cols:  # SeaTable's label shown where it agrees; differences listed (David 2026-11-20/21)
                 cur_ann = s(wb[tab].cell(r, cols["annotation"]).value)
@@ -454,14 +515,15 @@ def main():
                 B.fill(e["tab"], x["row"], x["cols"].values(), e["value"], "hand edit")
                 continue
             val = e["value"]
-            if "date" in e["column"].lower() and T.as_date(val):  # a date column gets a real date, shown yy-mm-dd
-                val = T.as_date(val)
+            cc = int(e["column"]) if isinstance(e["column"], int) else x["cols"][e["column"]]  # a number: no header
+            if isinstance(e["column"], str) and "date" in e["column"].lower() and T.as_date(val):
+                val = T.as_date(val)  # a date column gets a real date, shown yy-mm-dd
             if e.get("append"):
-                old = s(wb[e["tab"]].cell(x["row"], x["cols"][e["column"]]).value)
+                old = s(wb[e["tab"]].cell(x["row"], cc).value)
                 if val in old:
                     continue
                 val = "; ".join([old] * bool(old) + [val])
-            B.put(e["tab"], x["row"], x["cols"][e["column"]], val, "hand edit")
+            B.put(e["tab"], x["row"], cc, val, "hand edit")
 
     # --- rows of one live cell (after the hand edits; collapsing renumbers rows, so it comes last among row edits)
     if a.reconcile:

@@ -7,8 +7,11 @@ spellings], "slack": member id, "cave": [CAVE user ids], "teamOL": bool}}. It ho
 repository: ~/.config/faab-ol-bot/people.json (or the path in FAAB_OL_BOT_PEOPLE), the same file the bot uses.
 
 A name on the sheet resolves to a person when it is (case, dots, extra spaces ignored) their initials, full name, or an
-alias, or a 'First L.'-style spelling whose initials (first + last word) are theirs AND whose first word is their first
-name ('Nandita Dx' -> ND; 'Nadia Diaz' does not become ND). Anything else is unknown and left as written.
+alias, or a 'First L.'-style spelling whose first word is their first name AND whose last word starts with their last
+name's letter ('Nandita Dx' -> ND; 'Nadia Diaz' does not become ND). Collisions are never guessed (David 2026-12-05: "be
+careful about any name->initials collisions"): a spelling two people claim, or a first name + last letter two people
+share, stays as written (collisions() lists them). A trailing '?' stays on the initials ('Nafisa B.?' -> 'NB?').
+Anything else is unknown and left as written.
 """
 import json
 import os
@@ -45,44 +48,61 @@ def _initials(name):
     return (w[0][0] + w[-1][0]).upper() if len(w) >= 2 else name.strip().upper()
 
 
-def resolver(roster):
-    """name -> initials (a roster key) or None"""
+def _indexes(roster):
+    """({normalized spelling: {keys}}, {(first word, last word's letter): {keys}}) over everyone's initials, full
+    name, and aliases"""
     exact, first = {}, {}
     for key, e in roster.items():
         for x in [key, e.get("name", "")] + list(e.get("aliases") or []):
             if x and x != "?":
-                exact[_norm(x)] = key
+                exact.setdefault(_norm(x), set()).add(key)
         for x in [e.get("name", "")] + list(e.get("aliases") or []):
             w = WORD.findall(x or "")
             if len(w) >= 2 and x != "?":
-                first.setdefault(key, set()).add(w[0].lower())
+                first.setdefault((w[0].lower(), w[-1][0].lower()), set()).add(key)
+    return exact, first
+
+
+def collisions(roster):
+    """the roster's ambiguities, as plain lines: a spelling two people claim (never converted), a first name + last
+    letter two people share (a 'First L.' spelling of it is never converted)"""
+    exact, first = _indexes(roster)
+    return ([f"'{k}' is claimed by {', '.join(sorted(v))}" for k, v in sorted(exact.items()) if len(v) > 1]
+            + [f"'{f.title()} {l.upper()}.' could be {', '.join(sorted(v))}" for (f, l), v in sorted(first.items())
+               if len(v) > 1])
+
+
+def resolver(roster):
+    """name -> initials (a roster key) or None; ambiguous spellings -> None"""
+    exact, first = _indexes(roster)
 
     def resolve(name):
         n = _norm(name)
         if not n:
             return None
         if n in exact:
-            return exact[n]
+            keys = exact[n]
+            return next(iter(keys)) if len(keys) == 1 else None
         w = WORD.findall(name)
         if len(w) >= 2:
-            key = _initials(name)
-            if key in roster and w[0].lower() in first.get(key, ()):
-                return key
+            keys = first.get((w[0].lower(), w[-1][0].lower()), set())
+            return next(iter(keys)) if len(keys) == 1 else None
         return None
     return resolve
 
 
 def to_initials(text, resolve):
     """('ND; KT', [unknown names]) for a proofreader / checker cell: each name as its initials, once each, in order;
-    unknown names kept as written"""
+    a trailing '?' kept ('NB?'); unknown names kept as written"""
     out, unknown = [], []
     for tok in (t.strip() for t in SPLIT.split(str(text or ""))):
         if not tok:
             continue
-        key = resolve(tok)
+        base, q = re.fullmatch(r"(.*?)\s*(\?*)", tok).groups()
+        key = resolve(base) if base else None
         if key is None:
             unknown.append(tok)
-        val = key or tok
+        val = key + q if key else tok
         if val not in out:
             out.append(val)
     return "; ".join(out), unknown

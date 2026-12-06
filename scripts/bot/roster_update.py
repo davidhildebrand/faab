@@ -65,11 +65,28 @@ def main(argv=None):
     ap.add_argument("--names")
     ap.add_argument("--team", nargs="*", default=[])
     ap.add_argument("--not-team", nargs="*", default=[])
+    ap.add_argument("--patch", help="a JSON file {KEY: {field: value}} applied first: a new KEY adds a person; 'name' "
+                    "replaces the name (the old one becomes an alias); 'aliases' and 'cave' ids are added to the lists "
+                    "(ids of accounts not in the names file: no Aedes edits in its window)")
     a = ap.parse_args(argv)
     names = a.names or next(iter(sorted(glob.glob(os.path.join(B.REPO_DIR, "figures", "misc",
                                                              "*_cave_user_names.csv")))[-1:]), None) \
         or os.path.join(B.OUT, "activity", "cave_user_names.csv")
     roster = json.load(open(a.roster))
+    for key, fields in (json.load(open(a.patch)) if a.patch else {}).items():
+        e = roster.setdefault(key, {"name": "?", "aliases": [], "slack": ""})
+        if isinstance(e, str):
+            roster[key] = e = {"name": "?", "aliases": [], "slack": e}
+        for f, v in fields.items():
+            if f in ("aliases", "cave"):  # lists: added to, never replaced (cave ids as text, like the names file's)
+                e[f] = list(dict.fromkeys(list(e.get(f) or []) + [str(x) for x in v]))
+            elif f == "name":
+                old = str(e.get("name") or "")
+                if old and old not in ("?", v):
+                    e["aliases"] = list(dict.fromkeys(list(e.get("aliases") or []) + [old]))
+                e["name"] = v
+            else:
+                e[f] = v
     c = pd.read_csv(names, dtype=str).fillna("")
     cave = [(str(u), n.strip()) for u, n in zip(c["user"], c["name"]) if n.strip()]
     print(f"{len(roster)} people in {a.roster}; {len(cave)} CAVE users in {names}")
