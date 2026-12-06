@@ -676,9 +676,9 @@ Send the bot a direct message (or type `/faab-ol ...` anywhere, or @mention it):
 | `check` | checks the live sheet now and lists every open issue; "new" means not in the last daily post. At most once every 10 minutes, and not while another check runs. It does not change what the daily post remembers |
 | `cell 648518347606609544` (or just the id, or the id and `?`) | that cell's rows on the live sheet: rows whose root id is this id, and rows whose xyz is on this cell now (as the daily messages name cells, so stale sheet ids are found too). One CAVE call per lookup, at least 10 seconds apart |
 | `status` | when the sheet was last checked, when it is checked next, whether a check is running, and the settings |
-| `settings` | the two output switches (`channel`, `users`) and which checks are turned off |
+| `settings` | the output switches (`channel`, `users`, `report`) and which checks are turned off |
 | `checks` | the numbered list of checks, each with its name (e.g. `types_not_in_seatable`) and whether it is on or off |
-| `help` | the list of commands |
+| `help` | the list of commands (a greeting such as `hi` gets a hello and the list) |
 
 Only the owner (`FAAB_OL_BOT_OWNER`, Part 2) can change the switches; anyone else is told so. They are kept in
 `~/faab-ol-bot/state/settings.json` and hold at once, without a restart:
@@ -686,12 +686,14 @@ Only the owner (`FAAB_OL_BOT_OWNER`, Part 2) can change the switches; anyone els
 | owner command | what it does |
 |---|---|
 | `channel on`, `channel off` | on: the daily report goes to the channel (`FAAB_OL_BOT_CHANNEL`). Off (the start): to the owner's direct messages |
-| `users on`, `users off` | on: the bot answers other people (only the members in `FAAB_OL_BOT_ADMINS` when that line is set) and @mentions proofreaders in reports (Part 6). Off (the start): it writes to the owner only |
+| `users on`, `users off` | on: the bot answers other people (only the members in `FAAB_OL_BOT_ADMINS` when that line is set), with a copy of each answer to the owner, and @mentions proofreaders in reports or DMs them (`report dms`, Part 6). Off (the start): it writes to the owner only |
+| `report channel`, `report dms` | channel (the start): the daily report goes where `channel` says, with proofreaders @mentioned while `users` is on. dms: the full report goes to the owner, and each OL team member (`teamOL` true or `"partly"`, with a Slack member id) gets the issues on rows with their name by DM, once a day until they are fixed. A copy of every such DM goes in the thread under the owner's report. People outside the team are never messaged; their issues stay in the owner's report. While `users` is off nothing goes to them: the thread shows a preview of each DM instead, so you can check the DMs before turning `users` on. A DM Slack refuses (some workspaces of other organizations in a shared channel do not take DMs from another organization's app) is marked "NOT sent" with Slack's reason in its copy |
 | `off NAME`, `on NAME` | turn a check off or back on, by its name (underscores or hyphens: `off types-not-in-seatable`), its number from `checks`, or a word only it has (`off types`). A check that is off is left out of every report (daily and on request) until it is turned on again; the summary says it is off, and its issues count as new when it is back |
 
 As in banc-bot, the answer comes in the same direct-message conversation, a long one in a thread under your message,
 and messages inside threads are not read. Answers to `/faab-ol` and @mentions also come as a direct message, never in
-a channel.
+a channel. Every answer to someone other than the owner is copied to the owner's DM ("Copy of my answer to Name (XX),
+who sent `...`").
 
 **Who it answers.** The owner always. Others only while `users` is on: the OL team (`teamOL: true` or `"partly"` in
 `people.json`, Part 6; without a roster, everyone in the workspace), or, with this line in
