@@ -68,7 +68,7 @@ posted.
    should list seven bot scopes (`chat:write` to post, `commands` for the `/faab-ol` command, `app_mentions:read` and
    `im:history` to read @mentions of the bot and direct messages to it, `users:read` and `channels:read` to look up
    member ids for Part 6, including people from other organizations in a shared channel, and `mpim:write` to open a
-   group DM with the owner in it, used only with `owner on dms group`, Part 8), two events
+   group DM with the owner in it, used only with `owner_on_dms group`, Part 8), two events
    (`app_mention`, `message.im`), and
    Socket Mode. Socket Mode lets the bot receive commands over a connection it opens itself, so the Ubuntu machine
    needs no open ports or public address. An app that already exists: **App Manifest** in the left menu, paste, **Save
@@ -636,7 +636,7 @@ next to the code, `~/faab-ol-bot/state`:
 
 | in `~/faab-ol-bot/state` | what it is |
 |---|---|
-| `settings.json` | the owner's switches: `channel`, `users`, `report`, `owner on dms`, and the checks turned off (Part 8) |
+| `settings.json` | the owner's switches: `channel`, `users`, `report`, `owner_on_dms`, and the checks turned off (Part 8) |
 | `state.json` | the last report's issues, so new ones can be marked and resolved ones counted |
 | `last_run.txt` | the day of the last daily check, so a restart does not post twice |
 | `serve.log`, `logs/` | today's log, and one file per earlier day |
@@ -678,7 +678,7 @@ Send the bot a direct message (or type `/faab-ol ...` anywhere, or @mention it):
 | `check` | checks the live sheet now and lists every open issue; "new" means not in the last daily post. At most once every 10 minutes, and not while another check runs. It does not change what the daily post remembers |
 | `cell 648518347606609544` (or just the id, or the id and `?`) | that cell's rows on the live sheet: rows whose root id is this id, and rows whose xyz is on this cell now (as the daily messages name cells, so stale sheet ids are found too). One CAVE call per lookup, at least 10 seconds apart |
 | `status` | when the sheet was last checked, when it is checked next, whether a check is running, and the settings |
-| `settings` | the output switches (`channel`, `users`, `report`, `owner on dms`) and which checks are turned off |
+| `settings` | the output switches (`channel`, `users`, `report`, `owner_on_dms`) and which checks are turned off |
 | `checks` | the numbered list of checks, each with its name (e.g. `types_not_in_seatable`) and whether it is on or off |
 | `help` | the list of commands (a greeting such as `hi` gets a hello and the list) |
 
@@ -690,17 +690,17 @@ Only the owner (`FAAB_OL_BOT_OWNER`, Part 2) can change the switches; anyone els
 | `channel on`, `channel off` | on: the daily report goes to the channel (`FAAB_OL_BOT_CHANNEL`). Off (the start): to the owner's direct messages |
 | `users on`, `users off` | on: the bot answers other people (only the members in `FAAB_OL_BOT_ADMINS` when that line is set), with a copy of each answer to the owner, and @mentions proofreaders in reports or DMs them (`report dms`, Part 6). Off (the start): it writes to the owner only |
 | `report channel`, `report dms` | channel (the start): the daily report goes where `channel` says, with proofreaders @mentioned while `users` is on. dms: the full report goes to the owner, and each OL team member (`teamOL` true or `"partly"`, with a Slack member id) gets the issues on rows with their name by DM, once a day until they are fixed. How the owner is included on these DMs is the next switch (the start: a copy of every such DM in the thread under the owner's report). People outside the team are never messaged; their issues stay in the owner's report. While `users` is off nothing goes to them: the thread shows a preview of each DM instead, so you can check the DMs before turning `users` on. A DM Slack refuses (some workspaces of other organizations in a shared channel do not take DMs from another organization's app) is marked "NOT sent" with Slack's reason in its copy |
-| `owner on dms copy`, `owner on dms group`, `owner on dms off` | how the owner is included on the DMs the bot sends other people. copy (the start): each person gets a 1:1 DM, and the owner a copy (daily DMs in the thread under the owner's report, answers to commands in the owner's DM). group: each person's daily DM goes to a group DM of that person, the owner, and the bot, so the owner sees the replies and can answer there; the message @mentions the person, and the owner's thread names who was written to. Needs the `mpim:write` scope (Part 2; reinstall the app once after adding it). Where Slack does not open a group DM (the scope is missing, or the person's organization does not allow it), that person gets the 1:1 DM and the owner a copy that says why. Answers to commands stay 1:1, with a copy to the owner. The bot does not read what people write in a group DM unless they @mention it, and it answers by 1:1 DM. off: 1:1 DMs and no copies; the owner's thread still names who was written to and shows any DM that was not sent |
+| `owner_on_dms copy`, `owner_on_dms group`, `owner_on_dms off` | how the owner is included on the DMs the bot sends other people. copy (the start): each person gets a 1:1 DM, and the owner a copy (daily DMs in the thread under the owner's report, answers to commands in the owner's DM). group: each person's daily DM goes to a group DM of that person, the owner, and the bot, so the owner sees the replies and can answer there; the message @mentions the person, and the owner's thread names who was written to. Needs the `mpim:write` scope (Part 2; reinstall the app once after adding it). Where Slack does not open a group DM (the scope is missing, or the person's organization does not allow it), that person gets the 1:1 DM and the owner a copy that says why. Answers to commands stay 1:1, with a copy to the owner. The bot does not read what people write in a group DM unless they @mention it, and it answers by 1:1 DM. off: 1:1 DMs and no copies; the owner's thread still names who was written to and shows any DM that was not sent |
 | `off NAME`, `on NAME` | turn a check off or back on, by its name (underscores or hyphens: `off types-not-in-seatable`), its number from `checks`, or a word only it has (`off types`). A check that is off is left out of every report (daily and on request) until it is turned on again; the summary says it is off, and its issues count as new when it is back |
 
 As in banc-bot, the answer comes in the same direct-message conversation, a long one in a thread under your message,
 and messages inside threads are not read. Answers to `/faab-ol` and @mentions also come as a direct message, never in
 a channel. Every answer to someone other than the owner is copied to the owner's DM ("Copy of my answer to Name (XX),
-who sent `...`"), unless `owner on dms` is off.
+who sent `...`"), unless `owner_on_dms` is off.
 
 **Does a DM notify the person?** Yes. Slack notifies someone of every direct message, so the bot's 1:1 DMs carry no
 @mention. In the channel report (`report channel` with `users` on) each issue line @mentions the proofreaders on that
-row. In a group DM (`owner on dms group`) the message @mentions the person it is for.
+row. In a group DM (`owner_on_dms group`) the message @mentions the person it is for.
 
 **Who it answers.** The owner always. Others only while `users` is on: the OL team (`teamOL: true` or `"partly"` in
 `people.json`, Part 6; without a roster, everyone in the workspace), or, with this line in
