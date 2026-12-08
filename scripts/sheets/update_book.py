@@ -22,7 +22,7 @@ nobody worked on them; newly qualifying cells added); the tabs it changes are ex
 goes to tmp/<stamp>_update_<step>.log; the summaries and the exports
 (figures/sheets/<stamp>_FAABopticlobetargets-<tab>.xlsx) are printed.
 Usage: update_book.py BACKUP.xlsx [--edits E.json] [--add-inputs | --add-in2] [--no-t4t5-sort]
-       [--home-sort T4T5s ...] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
+       [--home-sort T4T5s ... [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
 --clear-fill (2026-12-05, one-off): the sync removes these fill colors from the tracking tabs (not SynCutouts)."""
 import argparse
 import os
@@ -63,6 +63,10 @@ def main():
     ap.add_argument("--export", nargs="+", default=[], help="tabs the sync exports even when it changes nothing there")
     ap.add_argument("--home-sort", nargs="+", default=[], metavar="TAB",
                     help="tabs scripts/sheets/home_column_sort.py orders by distance from the PR group 1 column")
+    ap.add_argument("--targets-first", action="store_true",
+                    help="with --home-sort: the PR group 1 target cells (PRg1toT4T5 PR+3) first in each block")
+    ap.add_argument("--targets-up", action="store_true",
+                    help="with --home-sort, instead of the sort: only move the PR group 1 target rows to the top of each block")
     ap.add_argument("--renumber-prs", action="store_true",
                     help="renumber the right-side PR groups nobody has worked on by distance from PR group 1 (one-off)")
     ap.add_argument("--clear-fill", nargs="+", default=[], metavar="RGB",
@@ -95,7 +99,7 @@ def main():
     if a.home_sort or a.renumber_prs:  # 2026-11-25: tabs by distance from the PR group 1 column; PR group renumbering
         args = [os.path.join(HERE, "home_column_sort.py"), book]
         if a.home_sort:
-            args += ["--tabs", *a.home_sort]
+            args += ["--tabs", *a.home_sort] + (["--targets-first"] if a.targets_first else []) + (["--targets-up"] if a.targets_up else [])
         if a.renumber_prs:
             args.append("--renumber-prs")
             if a.renumber_also:

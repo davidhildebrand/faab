@@ -17,6 +17,11 @@ terminal spacing; the other neuropils scaled to the same number of columns).
       goes into a far-right column (header DIST, two columns right of the last used one, re-used later); a note row
       explains it; the T4T5s title says the new order. A tab whose cells have no synapses in the right optic lobe is
       left as it is (the Mi1s tab: its cells are in the LEFT optic lobe).
+--targets-first  (David 2026-12-08: "pull them up in the T4T5s sheet/tab") with --tabs: the PR group 1 target cells
+      (the PR+3 block of the PRg1toT4T5 tab; ids from the lines JSON, followed to their current roots) go first in
+      each block, by distance, column A light blue; the title and the note say so.
+--targets-up  with --tabs, instead of the sort: ONLY the target rows move to the top of their block; every other row
+      keeps its place and no distance is recomputed (no synapse queries; one live-root check).
 --renumber-prs  PRs tab, right side (above '>>> additional L side'): a group counts as worked on when any member row
       has a status other than 'candidate' (or blank), a proofreader, a pr_date, a checker or a chk_date; those keep
       their numbers. The others take the remaining numbers (1, 2, ... not used by a worked-on group) in order of the
@@ -41,7 +46,7 @@ terminal spacing; the other neuropils scaled to the same number of columns).
 Read-only toward CAVE (is_latest_roots, throttled get_latest_roots; synapse snapshot caught up to now). Writes
 tmp/<stamp>_home_column_sort_full.xlsx (printed as 'full workbook ...' for update_book.py, with 'changed tabs: ...')
 and figures/sheets/<stamp>_home_column_sort_changes.tsv.
-Usage: home_column_sort.py BOOK.xlsx [--tabs T4T5s Mi1s] [--renumber-prs [--renumber-also 55 58 71]] [--lines JSON]
+Usage: home_column_sort.py BOOK.xlsx [--tabs T4T5s Mi1s [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--lines JSON]
        [--cap 400] [--export]
        home_column_sort.py --link [--lines JSON]"""
 import argparse
@@ -55,6 +60,7 @@ import time
 import numpy as np
 import openpyxl
 import pandas as pd
+from openpyxl.styles import PatternFill
 
 from faab import nglink, ol_meshes, synsnap
 from faab.clients.cave import client as cave_client, throttle
@@ -84,6 +90,11 @@ PR_SECTION = ("groups not worked on yet (status 'candidate', no proofreader or d
 GROUP_REF = re.compile(r"(?<![A-Za-z])(groups?|grps?)([\s_#]+)(\d+(?:\s*(?:,|and|&|/)\s*\d+)*)", re.I)
 OTHER_REF = re.compile(r"\b(PRs?\s+groups?)(\s+)(\d+(?:\s*(?:,|and|&|/)\s*\d+)*)", re.I)
 AXIS_COLOR = "#F0E442"  # Okabe-Ito yellow
+TARGET_FILL = "FFCCE8F8"  # light tint of Okabe-Ito sky blue, as the path rows of the PRg1toT4T5 tab (t4t5_sort)
+TARGETS_TXT = ("; the PR group 1 target cells (the PR+3 block of the PRg1toT4T5 tab) first in each block, column A "
+               "light blue")
+TARGETS_NOTE = (" The PR group 1 target cells (the PR+3 block of the PRg1toT4T5 tab, column A light blue) come first "
+                "in each block, by distance.")
 CONF = {"annotated": 0, "high": 1, "medium": 2, "low": 3}  # T4T5s confidence tiers
 LOG = []
 
@@ -156,7 +167,67 @@ def tab_blocks(ws):
     return out
 
 
-def sort_tab(wb, tab, lines, col_um, snap, c, cap, date):
+def fill_targets(ws, tab, h, rows, new, is_t):
+    """column A light blue on the target rows (now first in the block); the same fill goes from any other row"""
+    first = {dst for dst, src in zip(rows, new) if is_t[src]}
+    for r in rows:
+        cell = ws.cell(r, 1)
+        has = cell.fill is not None and cell.fill.fill_type == "solid" and cell.fill.fgColor.rgb == TARGET_FILL
+        if r in first and not has:
+            cell.fill = PatternFill("solid", fgColor=TARGET_FILL)
+            note(tab, r, 1, "", "light blue", "PR group 1 target cell")
+        elif r not in first and has:
+            cell.fill = PatternFill(fill_type=None)
+            note(tab, r, 1, "light blue", "", "not a PR group 1 target cell")
+    print(f"{tab}: block at row {h}: {len(first)} target cells first", flush=True)
+
+
+def targets_up(wb, tab, c, targets):
+    """only move the PR group 1 target rows to the top of their block (David 2026-12-08: "pull them up in the T4T5s
+    sheet/tab"): every other row keeps its place, no distance is recomputed; title and note say so"""
+    ws = wb[tab]
+    blocks = tab_blocks(ws)
+    if not blocks:
+        print(f"{tab}: no header row; left as it is", flush=True)
+        return
+    root_of = {}
+    for _, h, rows in blocks:
+        cols = {s(ws.cell(h, j).value): j for j in range(1, ws.max_column + 1) if s(ws.cell(h, j).value)}
+        for r in rows:
+            cu = s(ws.cell(r, cols["root_id_curr"]).value) if "root_id_curr" in cols else ""
+            root_of[r] = cu if IDS.fullmatch(cu) else s(ws.cell(r, cols.get("root_id_orig", 1)).value)
+    print(f"{tab}: {len(root_of)} rows in {len(blocks)} blocks; live roots:", flush=True)
+    cur = live_roots(c, root_of.values())
+    print(f"{tab}: {len(targets)} PR group 1 target cells; live roots:", flush=True)
+    tset = {p for v in live_roots(c, targets).values() for p in v}
+    moved = 0
+    for _, h, rows in blocks:
+        is_t = {r: bool(tset & set(cur.get(root_of[r], []))) for r in rows}
+        new = [r for r in rows if is_t[r]] + [r for r in rows if not is_t[r]]
+        if new != rows:
+            snap_rows = {r: snapshot(ws, r) for r in rows}
+            for dst, src in zip(rows, new):
+                if dst != src:
+                    restore(ws, dst, snap_rows[src])
+            moved += sum(is_t[r] for r in rows)
+        fill_targets(ws, tab, h, rows, new, is_t)
+    note(tab, blocks[0][1], 1, "", f"{moved} target rows moved up", "PR group 1 target cells first in each block")
+    for r in range(1, blocks[0][1]):
+        t = s(ws.cell(r, 1).value)
+        if t.startswith(">>>") and TARGETS_TXT not in t:
+            u = t.replace("far right)", "far right)" + TARGETS_TXT, 1) if "far right)" in t else t + TARGETS_TXT
+            ws.cell(r, 1).value = u
+            note(tab, r, 1, t, u, "title: target cells first")
+    end = max(b[2][-1] if b[2] else b[1] for b in blocks)
+    for r in range(end + 1, ws.max_row + 1):
+        t = s(ws.cell(r, 1).value)
+        if t.startswith(NOTE_PREFIX) and TARGETS_NOTE.strip() not in t:
+            ws.cell(r, 1).value = t + TARGETS_NOTE
+            note(tab, r, 1, t, t + TARGETS_NOTE, "note: target cells first")
+    print(f"{tab}: {moved} target rows moved up; the other rows keep their order", flush=True)
+
+
+def sort_tab(wb, tab, lines, col_um, snap, c, cap, date, targets=()):
     ws = wb[tab]
     blocks = tab_blocks(ws)
     if not blocks:
@@ -172,6 +243,11 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date):
             root_of[r] = cu if IDS.fullmatch(cu) else s(ws.cell(r, cols.get("root_id_orig", 1)).value)
     print(f"{tab}: {sum(len(b[2]) for b in blocks)} rows in {len(blocks)} blocks; live roots:", flush=True)
     cur = live_roots(c, root_of.values())
+    tset = set()
+    if targets:
+        print(f"{tab}: {len(targets)} PR group 1 target cells; live roots:", flush=True)
+        tset = {p for v in live_roots(c, targets).values() for p in v}
+    is_t = {r: bool(tset & set(cur.get(root, []))) for r, root in root_of.items()}
     pieces = sorted({p for v in cur.values() for p in v})
     S = pd.concat([synapse_sites(snap, c, pieces, "pre", cap), synapse_sites(snap, c, pieces, "post", cap)])
     S = S[S.np.isin(HC.LABELS)]
@@ -209,8 +285,10 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date):
     for _, h, rows in blocks:
         conf = hdr[h].get("confidence")  # T4T5s: inside a whole column, by confidence tier, then by distance
         tier = lambda r: CONF.get(s(ws.cell(r, conf).value).lower(), len(CONF)) if conf else 0  # noqa: E731
-        key = {r: (int(np.floor(round(dist[r], 1))) if not np.isnan(dist[r]) else 10 ** 6, tier(r),
-                   dist[r] if conf and not np.isnan(dist[r]) else 0.0, i) for i, r in enumerate(rows)}
+        key = {r: (0 if is_t[r] else 1,
+                   (0 if is_t[r] else int(np.floor(round(dist[r], 1)))) if not np.isnan(dist[r]) else 10 ** 6,
+                   0 if is_t[r] else tier(r),
+                   dist[r] if (conf or is_t[r]) and not np.isnan(dist[r]) else 0.0, i) for i, r in enumerate(rows)}
         new = sorted(rows, key=lambda r: key[r])
         for r in rows:
             v = round(dist[r], 1) if not np.isnan(dist[r]) else None
@@ -224,20 +302,23 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date):
             for dst, src in zip(rows, new):
                 restore(ws, dst, snap_rows[src])
             moved += sum(a != b for a, b in zip(rows, new))
+        if targets:
+            fill_targets(ws, tab, h, rows, new, is_t)
     note(tab, blocks[0][1], dc, "", f"{moved} rows moved", "rows ordered by distance from the PR group 1 column")
 
     # ---- title and note
     for r in range(1, blocks[0][1]):
         t = s(ws.cell(r, 1).value)
         if t.startswith(">>>"):
-            u = re.sub(r"by distance from the PR group 1 column \(.*? far right\)", lambda m: ORDER_NEW,
+            u = re.sub(r"by distance from the PR group 1 column \(.*? far right\)(?:; the PR group 1 target cells "
+                       r".*? light blue)?", lambda m: ORDER_NEW + (TARGETS_TXT if targets else ""),
                        t.replace(ORDER_OLD, ORDER_NEW))
             if u != t:
                 ws.cell(r, 1).value = u
                 note(tab, r, 1, t, u, "title: new order")
     inside = ("by confidence (annotated, high, medium, low), then by distance" if "confidence" in hdr[blocks[0][1]]
               else "the old order")
-    txt = NOTE.format(date=date, inside=inside)
+    txt = NOTE.format(date=date, inside=inside) + (TARGETS_NOTE if targets else "")
     end = max(b[2][-1] if b[2] else b[1] for b in blocks)
     note_rows = [r for r in range(end + 1, ws.max_row + 1) if s(ws.cell(r, 1).value).startswith("note:")]
     hit = next((r for r in note_rows if s(ws.cell(r, 1).value).startswith(NOTE_PREFIX)), None)
@@ -507,6 +588,10 @@ def main():
     ap.add_argument("--renumber-also", nargs="*", type=int, default=[],
                     help="worked-on groups renumbered too unless a SeaTable note names their number")
     ap.add_argument("--seatable", help="SeaTable snapshot TSV for --renumber-also (default: the newest)")
+    ap.add_argument("--targets-first", action="store_true",
+                    help="with --tabs: the PR group 1 target cells (PRg1toT4T5 PR+3) first in each block")
+    ap.add_argument("--targets-up", action="store_true",
+                    help="with --tabs, instead of the sort: only move the PR group 1 target rows to the top of each block")
     ap.add_argument("--link", action="store_true")
     ap.add_argument("--lines")
     ap.add_argument("--cap", type=int, default=400, help="synapses per cell and direction (seeded sample)")
@@ -529,7 +614,12 @@ def main():
     changed = []
     for tab in a.tabs:
         n0 = len(LOG)
-        res = sort_tab(wb, tab, lines, col_um, snap, c, a.cap, date)
+        if a.targets_up:
+            targets_up(wb, tab, c, [str(x) for x in meta.get("targets", [])])
+            res = None
+        else:
+            res = sort_tab(wb, tab, lines, col_um, snap, c, a.cap, date,
+                           targets=[str(x) for x in meta.get("targets", [])] if a.targets_first else ())
         if res is not None and len(res):
             res.to_csv(fig(f"{stamp}_t4t5_home_column_{tab}.tsv"), sep="\t", index=False)
         if len(LOG) > n0:
