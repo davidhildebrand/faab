@@ -180,6 +180,23 @@ class AxisFrame:
         a = self.A[self.tree.query(P, k=self.K)[1]].mean(axis=1)
         return a / np.linalg.norm(a, axis=1, keepdims=True)
 
+    def slide(self, P, d_ref=0.5, iters=3):
+        """the points moved along their local column axis to the surface of depth d_ref: positions of things at
+        different depths (a lamina terminal distally, a T4 dendrite proximally) become comparable ACROSS columns.
+        (A straight 3D distance, or a projection along the sheet normal, mixes depth into lateral distance: the
+        columns are tilted ~18 degrees against the sheet.)"""
+        P = np.array(P, float).reshape(-1, 3)
+        for _ in range(iters):
+            _, idx = self.tree.query(P, k=self.K)
+            V = P[:, None, :] - self.C[idx]
+            t = np.einsum("nkj,nkj->nk", V, self.A[idx])
+            thick = self.T1[idx] - self.T0[idx]
+            d = np.median((t - self.T0[idx]) / thick, axis=1)
+            a = self.A[idx].mean(axis=1)
+            a /= np.linalg.norm(a, axis=1, keepdims=True)
+            P = P + ((d_ref - d) * np.median(thick, axis=1))[:, None] * a
+        return P
+
 
 def aedes_me_frame(sites, t45_in):
     from faab import ol_meshes
@@ -322,6 +339,33 @@ def aedes_spos(S, C):
         rows.append(pd.DataFrame({"cell": g.pre.to_numpy(), "target": tset[post], "s": s_raw / L, "post": post}))
     print(f"  dendrite axes carried over from 2026-11-24: {n_axis} of {den.post.nunique()} T4/T5 dendrites")
     return pd.concat(rows) if rows else pd.DataFrame(columns=["cell", "target", "s", "post"])
+
+
+def old_roots(run):
+    """today's T4 / T5 root -> the 2026-11-24 root that held most (>= half) of its dendrite inputs, through the
+    synapse ids: carries the 11-24 dendrite table (base, branch direction, lobula-plate depth and layer) to this
+    run's cells. Returns (Series new -> old, the dendrite table indexed by old root)."""
+    d = run_dir(run)
+    C = pd.read_csv(os.path.join(d, "cells.tsv"), sep="\t", usecols=["id", "set"])
+    t45 = set(C.id[C.set.isin(["T4", "T5"])].astype("int64"))
+    S = pd.read_parquet(os.path.join(d, "syn.parquet"), columns=["id", "post"])
+    S = S[S.post.isin(t45)]
+    old = pd.read_parquet(sorted(glob.glob(os.path.join(fig("t4t5"), "*_t4t5ld_in.parquet")))[-1], columns=["id", "post_root"])
+    k = S.merge(old, on="id", how="inner")
+    n = S.groupby("post").size()
+    top = k.groupby(["post", "post_root"]).size().reset_index(name="w").sort_values("w", ascending=False).drop_duplicates("post")
+    top = top[top.w >= 0.5 * top.post.map(n)]
+    D = pd.read_csv(sorted(glob.glob(os.path.join(fig("t4t5"), "*_t4t5ld_dendrites.tsv")))[-1], sep="\t").set_index("root")
+    return pd.Series(top.post_root.to_numpy(), index=top.post.to_numpy()), D
+
+
+def branch_dir(d):
+    """unit 3D branch direction of a dendrite-table row (b1, b2 are in the plane across n, e1 = dataset y projected)"""
+    n = np.array([d.n_x, d.n_y, d.n_z])
+    e1 = np.array([0.0, 1.0, 0.0]) - n[1] * n
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(n, e1)
+    return (d.b1 * e1 + d.b2 * e2) / d.blen
 
 
 def load_aedes(run, need_syn=False):

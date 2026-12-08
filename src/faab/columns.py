@@ -370,6 +370,87 @@ class ColumnMap:
         return col, pq, frac, dist
 
 
+class FlatMap:
+    """a flat 2D chart of a curved sheet of anchor points (2026-12-07, for the Aedes medulla: its Mi1-like anchor
+    cells are about one per column in number but too irregular for hexagonal addresses - Voronoi-area CV 0.34 against
+    0.14 for the fly's Mi1 - so positions are kept continuous). Isomap of the anchors (geodesic distances over the
+    neighbour graph, so the chart keeps distances along the sheet, um); any other point ON the sheet is carried over
+    by the affine map fitted to its k nearest anchors. `spacing` = the side of the hexagon whose area is the median
+    Voronoi area of the anchors: the unit 'one column'."""
+
+    def __init__(self, P, n_neighbors=8, uv=None):
+        self.P = np.asarray(P, float)
+        if uv is None:
+            from sklearn.manifold import Isomap
+            uv = Isomap(n_neighbors=n_neighbors, n_components=2).fit_transform(self.P)
+        self.uv = np.asarray(uv, float)
+        self.tree = cKDTree(self.P)
+        self.area = self._voronoi_areas()
+        self.spacing = float(np.sqrt(np.nanmedian(self.area) / (np.sqrt(3) / 2)))
+
+    def _voronoi_areas(self):
+        from scipy.spatial import Voronoi
+        vor = Voronoi(self.uv)
+        lim = 4.0 * np.median(cKDTree(self.uv).query(self.uv, k=2)[0][:, 1])
+        out = np.full(len(self.uv), np.nan)
+        for i, r in enumerate(vor.point_region):
+            reg = vor.regions[r]
+            if not reg or -1 in reg:
+                continue
+            V = vor.vertices[reg]
+            if np.abs(V - self.uv[i]).max() > lim:
+                continue
+            x, y = V[:, 0], V[:, 1]
+            out[i] = 0.5 * abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1)))
+        return out
+
+    def isometry(self, reach=3.0):
+        """ratio flat distance / 3D distance for anchor pairs: (median, 5%, 95%) for pairs closer than `reach`
+        spacings, and the same for pairs 8-12 spacings apart (there the 3D chord is shorter than the path along a
+        curved sheet, so a ratio a little above 1 is expected)"""
+        out = []
+        for lo, hi in ((0.0, reach), (8.0, 12.0)):
+            pr = self.tree.query_pairs(hi * self.spacing, output_type="ndarray")
+            d3 = np.linalg.norm(self.P[pr[:, 0]] - self.P[pr[:, 1]], axis=1)
+            m = d3 >= lo * self.spacing
+            r = np.linalg.norm(self.uv[pr[m, 0]] - self.uv[pr[m, 1]], axis=1) / d3[m]
+            out.append((float(np.median(r)), float(np.percentile(r, 5)), float(np.percentile(r, 95))))
+        return out
+
+    def to_flat(self, Q, k=8):
+        """(uv [n, 2], index of the nearest anchor, distance to it in spacings) for points Q on the sheet"""
+        Q = np.asarray(Q, float).reshape(-1, 3)
+        dd, idx = self.tree.query(Q, k=k)
+        out = np.zeros((len(Q), 2))
+        for i in range(len(Q)):
+            A3, A2 = self.P[idx[i]], self.uv[idx[i]]
+            c3, c2 = A3.mean(0), A2.mean(0)
+            M, *_ = np.linalg.lstsq(A3 - c3, A2 - c2, rcond=None)
+            out[i] = c2 + (Q[i] - c3) @ M
+        return out, idx[:, 0], dd[:, 0] / self.spacing
+
+    def linear(self, Q, k=8):
+        """per point Q on the sheet: the 3x2 matrix M that carries a small 3D displacement d there to the chart
+        (d @ M), from the affine fit to its k nearest anchors - for mapping DIRECTIONS (a dendrite's branch axis)"""
+        Q = np.asarray(Q, float).reshape(-1, 3)
+        _, idx = self.tree.query(Q, k=k)
+        out = np.zeros((len(Q), 3, 2))
+        for i in range(len(Q)):
+            A3, A2 = self.P[idx[i]], self.uv[idx[i]]
+            out[i], *_ = np.linalg.lstsq(A3 - A3.mean(0), A2 - A2.mean(0), rcond=None)
+        return out
+
+    def tangents(self, k=8):
+        """per anchor: the 3D unit vectors along +u and +v (to draw a flat direction back in the volume)"""
+        _, idx = self.tree.query(self.P, k=k)
+        Tu, Tv = np.zeros((len(self.P), 3)), np.zeros((len(self.P), 3))
+        for i in range(len(self.P)):
+            A3, A2 = self.P[idx[i]] - self.P[idx[i]].mean(0), self.uv[idx[i]] - self.uv[idx[i]].mean(0)
+            M, *_ = np.linalg.lstsq(A2, A3, rcond=None)
+            Tu[i], Tv[i] = M[0] / np.linalg.norm(M[0]), M[1] / np.linalg.norm(M[1])
+        return Tu, Tv
+
+
 def hex_to_xy(p, q):
     """axial hex coordinates -> planar unit-spacing coordinates (b1 along x, b2 at 60 degrees)"""
     p, q = np.asarray(p, float), np.asarray(q, float)

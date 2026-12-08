@@ -7,10 +7,12 @@ Network-free.
                Mi4, Mi9, Tm1, Tm2, Tm9, C3, Tm20) are assigned to a column by their ME synapses - is it their published
                one; (3) the same with anchors removed at random and jittered, to mimic incomplete Aedes anchors
                -> figures/motion/fly/columns_fly.tsv (+ _knots.npy), columns_fly_test.tsv, columns_fly_robust.tsv
-  aedes RUN    the Aedes right medulla: anchors = the cells typed ANCHOR (Mi1) in hop2_types.tsv with probability
-               >= MIN_P and a medulla part; grid grown with virtual columns where an anchor is missing ->
-               columns.tsv (+ _knots.npy), column_cells.tsv (every typed cell's home column) and printed checks:
-               spacing, cells of each type per column, T4 per column
+  aedes RUN    the same growth on the Aedes right medulla, anchors = the anchor type of aedes_cluster.py (the
+               Mi1-like clusters). KEPT AS THE NEGATIVE RESULT (2026-12-07): the grid places only 343 of 674 anchors
+               with 161 site conflicts and a wrong basis (7.2 / 6.3 um at 42 degrees), because the Aedes anchors do
+               not sit on a lattice (Voronoi-area CV 0.34 against the fly Mi1's 0.14; nearest-neighbour regularity
+               4.4 against 8.6). The Aedes map is the continuous chart of aedes_map.py instead; this branch still
+               writes columns.tsv / column_cells.tsv for comparison and must not be used for column addresses
 Usage: columns_build.py fly | aedes RUN"""
 import os
 import sys
@@ -22,9 +24,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import features as FT  # noqa: E402
 from common import run_dir  # noqa: E402
 from faab import columns as CM  # noqa: E402
-
-ANCHOR = "Mi1"
-MIN_P = 0.5
 
 
 def cell_columns(cmap, sites):
@@ -112,43 +111,49 @@ def cmd_aedes(run):
     d = run_dir(run)
     fr = FT.load_aedes(run)
     F = fr["faces"]["ME"]
-    H = pd.read_csv(os.path.join(d, "hop2_types.tsv"), sep="\t")
-    H = H[(H.set == "cand") & (H.p >= MIN_P) & ~H.type.isin(["unclear", "other"])]
-    typ = dict(zip(H.cell.astype("int64"), H.type))
-    for r in fr["cells"].itertuples():
-        if r.set == "LMC" and str(r.label)[:2] in ("L1", "L2", "L3", "L4", "L5"):
-            typ[int(r.id)] = str(r.label)[:2] + " (LMCs tab)"
+    K = pd.read_csv(os.path.join(d, "clusters.tsv"), sep="\t")
+    K["cell"] = K.cell.astype("int64")
+    typ = dict(zip(K.cell, K.cluster))
     S = fr["sites"]
     S = S[S.cell.isin(typ) & (S.reg == "ME")]
-    anchors = [c for c, t_ in typ.items() if t_ == ANCHOR]
-    pins, knots = CM.make_pins(S[S.cell.isin(anchors)], F)
-    print(f"anchors: {len(anchors)} cells typed {ANCHOR}; paths {len(pins)}; sites / cell {pins.n.median():.0f}, lateral "
-          f"rms {pins.lat_rms.median():.2f} um")
+    anchors = set(K.cell[K.anchor])
+    pins, knots = CM.make_pins(S[S.cell.isin(anchors)], F, min_sites=100)
+    print(f"anchors: {len(anchors)} cells of the anchor type (clusters {sorted(set(K.cluster[K.anchor]))}); paths "
+          f"{len(pins)}; sites / cell {pins.n.median():.0f}, lateral rms {pins.lat_rms.median():.2f} um")
     grid, Kg, info = CM.grow_best(pins, knots)
     cmap = CM.ColumnMap(grid, Kg, F)
     print(f"columns: {int((~grid.virtual).sum())} with an anchor + {int(grid.virtual.sum())} virtual = {len(grid)}; "
-          f"spacing {cmap.spacing:.2f} um at depth 0.5; anchors left off the grid: {len(info['off'])}")
+          f"spacing {cmap.spacing:.2f} um at depth 0.5; anchors left off the grid: {len(info['off'])}; site conflicts "
+          f"{info['conflicts']}")
+    b1 = np.linalg.norm(grid[["b1x", "b1y", "b1z"]].to_numpy(float), axis=1)
+    b2 = np.linalg.norm(grid[["b2x", "b2y", "b2z"]].to_numpy(float), axis=1)
+    cosb = (grid[["b1x", "b1y", "b1z"]].to_numpy(float) * grid[["b2x", "b2y", "b2z"]].to_numpy(float)).sum(1) / (b1 * b2)
+    print(f"lattice: |b1| {np.median(b1):.2f} um (10-90% {np.percentile(b1, 10):.2f}-{np.percentile(b1, 90):.2f}), |b2| "
+          f"{np.median(b2):.2f} ({np.percentile(b2, 10):.2f}-{np.percentile(b2, 90):.2f}), angle between them "
+          f"{np.degrees(np.arccos(np.median(cosb))):.0f} deg; p range {grid.p.min()}..{grid.p.max()}, q range "
+          f"{grid.q.min()}..{grid.q.max()}")
     CM.save(os.path.join(d, "columns.tsv"), grid, Kg)
+    pd.DataFrame({"cell": info["off"]}).to_csv(os.path.join(d, "columns_off_grid.tsv"), sep="\t", index=False)
     cc = cell_columns(cmap, S)
-    cc["type"] = cc.cell.map(typ)
+    cc["cluster"] = cc.cell.map(typ)
     cc.to_csv(os.path.join(d, "column_cells.tsv"), sep="\t", index=False)
     n_col = len(grid)
     rows = []
-    for t_, g in cc[cc.col >= 0].groupby("type"):
+    for t_, g in cc[cc.col >= 0].groupby("cluster"):
         k = g.col.value_counts()
-        rows.append(dict(type=t_, cells=int((cc.type == t_).sum()), on_map=len(g), columns_with_one=int((k == 1).sum()),
+        rows.append(dict(cluster=t_, cells=int((cc.cluster == t_).sum()), on_map=len(g), columns_with_one=int((k == 1).sum()),
                          columns_with_two_plus=int((k >= 2).sum()), share_of_columns=float(len(k) / n_col),
                          median_share_in_column=float(g.share.median())))
-    print("cells per column, by type:")
-    print(pd.DataFrame(rows).sort_values("on_map", ascending=False).round(2).to_string(index=False))
+    print("cells per column, by cluster (home column = the column holding most of a cell's medulla sites):")
+    print(pd.DataFrame(rows).round(2).to_string(index=False))
     Ti = fr["t45_in"]
     t4 = Ti[(Ti.post_type == "T4") & (Ti.reg == "ME")]
     col, pq, frac, dist = cmap.assign(t4[["x", "y", "z"]].to_numpy(float))
     home = pd.DataFrame({"cell": t4.post.to_numpy(), "col": col})
     home = home[home.col >= 0].groupby("cell").col.agg(lambda x: x.value_counts().index[0])
     k = home.value_counts()
-    print(f"T4 dendrites on the map: {len(home)} of {t4.post.nunique()}; per column median {k.median():.0f} "
-          f"(columns with 3-5: {((k >= 3) & (k <= 5)).mean():.0%}; fly: 4 per column)")
+    print(f"T4 dendrites on the map: {len(home)} of {t4.post.nunique()}; in {len(k)} of {n_col} columns; per column "
+          f"median {k.median():.0f} (columns with 3-5: {((k >= 3) & (k <= 5)).mean():.0%}; fly: 4 per column)")
 
 
 if __name__ == "__main__":
