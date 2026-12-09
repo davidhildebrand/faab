@@ -86,7 +86,9 @@ other people and @mentions them in reports (off: it writes to the owner only). B
 full report goes to the owner, and each OL team member (teamOL true or "partly") gets the issues on rows with their
 name by DM; every DM the bot sends a person is copied to the owner ("CC'd/copied"): daily DMs in the thread of the
 owner's report, answers to commands in the owner's DM. With 'users' off the DMs are not sent and the owner gets them as
-previews. 'owner_on_dms' (David 2026-12-08: "I want the owner to be included on those DMs initially, so let's make an
+previews. 'both' (David 2026-12-09: "channel report plus DMs") = the report as 'channel' with nobody @mentioned, and
+the DMs as 'dms', their copies in a thread in the owner's DM (with 'channel' off it is the same as 'dms').
+'owner_on_dms' (David 2026-12-08: "I want the owner to be included on those DMs initially, so let's make an
 option") = 'copy' (the start: as just described), 'group' (each daily DM goes to a group DM of the person, the owner
 and the bot, the person @mentioned; needs the bot scope mpim:write, else the 1:1 DM and a copy saying why) or 'off'
 (1:1 DMs, no copies). slack() checks the switches
@@ -97,7 +99,7 @@ Listener (--listen with --serve; David 2026-12-04): Socket Mode, so no open port
 @mentions and /faab-ol. Commands: check (every open issue now, new = not in the last daily post; at most once per 10
 minutes; the daily post's memory is not changed), cell ROOT_ID (the sheet's rows of one cell, also rows whose xyz is
 on it now: one CAVE call, >= 10 s apart), status, checks, settings, help; the owner only: off NAME / on NAME (a check),
-channel on|off, users on|off, report channel|dms, owner_on_dms copy|group|off. Answers always go by direct message,
+channel on|off, users on|off, report channel|dms|both, owner_on_dms copy|group|off. Answers always go by direct message,
 never into a channel, and an answer to anyone but the owner is copied to the owner (not with 'owner_on_dms' off); a greeting gets a hello and the list; whoever the bot does not
 answer now (may_use) gets no answer at all. Needs the slack_sdk package (pip install -e 'faab[bot]').
 Persistent mode (--serve, David 2026-11-15: run inside screen / tmux on the Ubuntu machine, like banc-bot): the process
@@ -415,6 +417,7 @@ def settings_path():
 
 
 OWNER_ON_DMS = ("copy", "group", "off")
+REPORT = ("channel", "dms", "both")
 
 
 def settings():
@@ -424,8 +427,10 @@ def settings():
     certain checks at my command (but not other users)".
       channel     the daily report goes to FAAB_OL_BOT_CHANNEL; off = to the owner's DM instead
       users       the bot writes to people other than the owner: answers their commands, @mentions them in reports
-      report      'channel' (the daily report as above) or 'dms' (David 2026-12-06: the full report to the owner, each
-                  OL team member their own issues by DM, copies to the owner; previews only while 'users' is off)
+      report      'channel' (the daily report as above), 'dms' (David 2026-12-06: the full report to the owner, each
+                  OL team member their own issues by DM, copies to the owner; previews only while 'users' is off) or
+                  'both' (David 2026-12-09: "channel report plus DMs": the report as 'channel', nobody @mentioned in
+                  it, and the DMs as 'dms')
       owner_on_dms  how the owner is included on the bot's DMs to other people (David 2026-12-08: "I want the owner to
                   be included on those DMs initially, so let's make an option"): 'copy' (the start: the person gets a
                   1:1 DM, the owner a copy), 'group' (the daily DM goes to a group DM of the person, the owner and the
@@ -437,7 +442,7 @@ def settings():
     d = json.load(open(p)) if os.path.exists(p) else {}
     off = {RENAMED.get(k, k): v for k, v in (d.get("checks_off") or {}).items()}  # a renamed check stays off
     return {"channel": bool(d.get("channel")), "users": bool(d.get("users")),
-            "report": d.get("report") if d.get("report") in ("channel", "dms") else "channel",
+            "report": d.get("report") if d.get("report") in REPORT else "channel",
             "owner_on_dms": d.get("owner_on_dms") if d.get("owner_on_dms") in OWNER_ON_DMS else "copy",
             "checks_off": {k: v for k, v in off.items() if k in TITLES}, "since": d.get("since") or {}}
 
@@ -693,10 +698,11 @@ def team_ids():
         return set()
 
 
-def mention(text, who, people_map):
+def mention(text, who, people_map, tag=True):
     """for the names in `who` ('; '- or ','-separated) that the roster knows (exact spelling, else initials): tag the
     OL team members who have a member id; name the people outside the OL team, untagged, so a team member can ask them
-    to clarify; unknown names are left as written"""
+    to clarify; unknown names are left as written. tag=False ('report both': the same people get the issue by DM)
+    tags nobody and keeps the note on people outside the team"""
     if not people_map:
         return text
     ids, outside = [], []
@@ -705,7 +711,7 @@ def mention(text, who, people_map):
         if not e:
             continue
         if e["team"]:
-            if e["slack"] and e["slack"] not in ids:
+            if tag and e["slack"] and e["slack"] not in ids:
                 ids.append(e["slack"])
         elif e["label"] not in outside:
             outside.append(e["label"])
@@ -713,12 +719,13 @@ def mention(text, who, people_map):
             + (f"  (outside the OL team: {', '.join(outside)}; ask them only to clarify)" if outside else ""))
 
 
-def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=None, notes=(), off=(), resolved=0):
+def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=None, notes=(), off=(), resolved=0,
+            tag=True):
     """(summary, [detail messages]) in Slack mrkdwn. Every open issue is listed, every time, until it is resolved
     (David 2026-12-05: "it should report any existing issues until they are resolved"); the new ones (not in the last
     report) come first in each check and are marked *new*; `resolved` = issues of the last report that are gone.
     `notes` = checks that could not run, `off` = checks turned off (named in the summary, so readers know they are not
-    being checked). (`all_` is kept for old callers; it no longer changes anything.)"""
+    being checked). `tag` as in mention(). (`all_` is kept for old callers; it no longer changes anything.)"""
     n = collections.Counter(i["check"] for i in issues)
     nn = collections.Counter(i["check"] for i in issues if i["key"] in new_keys)
     head = (f"*faab-ol-bot sheet check* ({source}, {when:%Y-%m-%d %H:%M} UTC): "
@@ -737,7 +744,7 @@ def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=
             continue
         block = [section_head(k, n[k], nn[k])]
         for i in sorted(sel, key=lambda i: (i["key"] not in new_keys, i["tab"], i["text"]))[:max_lines]:
-            block.append(mention(issue_line(i, new_keys), i["who"], people_map))
+            block.append(mention(issue_line(i, new_keys), i["who"], people_map, tag))
         if len(sel) > max_lines:
             block.append(f"• … and {len(sel) - max_lines} more")
         text = "\n".join(block)
@@ -818,8 +825,10 @@ def person_dm(label, items, new_keys, source, when, max_lines=40, member=None):
 
 
 def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_lines=40, pause=1.0, mode="copy"):
-    """'report dms': each OL team member's issues to them by DM (users_on). `mode` = the owner's 'owner_on_dms'
-    switch: 'copy' = a 1:1 DM, copied into the thread of the owner's report `top` (David 2026-12-06: "includes
+    """'report dms' / 'report both': each OL team member's issues to them by DM (users_on). `top` = the message in
+    the owner's DM whose thread takes the copies and notes: the owner's report ('dms'), or a short message that says
+    the report is in the channel ('both'). `mode` = the owner's 'owner_on_dms'
+    switch: 'copy' = a 1:1 DM, copied into the thread of `top` (David 2026-12-06: "includes
     me/owner Slack CC'd/copied"); 'group' = to the group DM of the person, the owner and the bot (David 2026-12-08:
     "I want the owner to be included on those DMs initially"), the person @mentioned, no copy; when Slack does not
     open the group DM, the 1:1 DM and a copy that says why; 'off' = a 1:1 DM, no copy. The thread always names who
@@ -1077,8 +1086,9 @@ HELP = ("*faab-ol-bot* reads the FAAB optic-lobe tracking sheet; it never edits 
         "• `channel on` / `channel off`: the daily report goes to the channel, or to the owner only\n"
         "• `users on` / `users off`: the bot answers other people (with a copy to the owner) and @mentions or DMs "
         "them, or writes to the owner only\n"
-        "• `report channel` / `report dms`: the daily report goes where `channel` says, or each OL team member gets "
-        "their own issues by DM and the owner the full report\n"
+        "• `report channel` / `report dms` / `report both`: the daily report goes where `channel` says, or each OL "
+        "team member gets their own issues by DM and the owner the full report, or both (the report where `channel` "
+        "says, and the DMs)\n"
         "• `owner_on_dms copy` / `group` / `off`: the owner gets a copy of every DM the bot sends someone, or the "
         "daily DMs go to a group DM with the owner in it, or neither\n"
         "• `help`: this list")
@@ -1102,9 +1112,11 @@ def settings_text():
             + ("the bot answers other people (copies to the owner) and @mentions or DMs them" if st["users"]
                else "the bot writes to the owner only") + "\n"
             + "• `report` *" + st["report"] + "*" + since("report") + ": "
-            + ("each OL team member gets their own issues by DM, and the owner the full report"
+            + (("each OL team member gets their own issues by DM, and the owner the full report"
+                if st["report"] == "dms" else "the daily report goes where `channel` says, with nobody @mentioned, "
+                "and each OL team member also gets their own issues by DM")
                + ("" if st["users"] else " (while `users` is off the DMs are only previewed to the owner)")
-               if st["report"] == "dms" else "the daily report goes where `channel` says") + "\n"
+               if st["report"] in ("dms", "both") else "the daily report goes where `channel` says") + "\n"
             + "• `owner_on_dms` *" + st["owner_on_dms"] + "*" + since("owner_on_dms") + ": "
             + OWNER_ON_DMS_TEXT[st["owner_on_dms"]] + "\n"
             + "• checks off: " + (", ".join(f"`{k}`" for k in off) if off else "none"))
@@ -1127,12 +1139,13 @@ def switch_output(user, what, state, now):
 
 
 def switch_report(user, mode, now):
-    """'report channel|dms' from the listener: (answer text, changed); only owner() may"""
+    """'report channel|dms|both' from the listener: (answer text, changed); only owner() may"""
     if not owner() or user != owner():
         return "Only the bot's owner can change where the bot's output goes.", False
-    want = {"channel": "channel", "dms": "dms", "dm": "dms", "direct": "dms"}.get(mode)
+    want = {"channel": "channel", "dms": "dms", "dm": "dms", "direct": "dms", "both": "both"}.get(mode)
     if not want:
-        return "Say `report channel` (the daily report where `channel` says) or `report dms` (each person by DM).", False
+        return ("Say `report channel` (the daily report where `channel` says), `report dms` (each person by DM), or "
+                "`report both` (the report where `channel` says, and each person by DM)."), False
     st = settings()
     if st["report"] == want:
         return f"The daily report is already `{want}`.\n" + settings_text(), False
@@ -1480,6 +1493,8 @@ def serve(a):
                     if settings()["users"] else " and sends the owner the full report and previews of each person's DM")
                    if a.post and settings()["report"] == "dms" else
                    " and posts every open issue " + ("to the channel" if settings()["channel"] else "to the owner only")
+                   + ("" if settings()["report"] != "both" else ", and DMs each OL team member their open issues"
+                      if settings()["users"] else ", and sends the owner previews of each person's DM")
                    if a.post else " without posting (dry runs)")
                 + f". Last daily check: {last or 'none yet'}; next: "
                 + (f"{info['next']:%Y-%m-%d %H:%M} UTC" if info["next"] else "not known yet")
@@ -1551,6 +1566,7 @@ def serve(a):
     waits, attempt, retry_at, beat = [15, 30, 60], 0, None, None
     log(f"faab-ol-bot serving: the check runs every day at {a.at} UTC ("
         + (("posts to the channel" if settings()["channel"] else "posts to the owner only ('channel' switch off)")
+           + f"; 'report' switch {settings()['report']}"
            if a.post else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
         + ("; then the time-spent page" if a.activity else "") + f"); log {log_path}; stop with Ctrl+C")
     if os.path.isdir(OLD_OUT) and not os.path.exists(state_path()):
@@ -1674,8 +1690,14 @@ def main():
     st = settings()
     roster = people_lookup(json.load(open(os.environ["FAAB_OL_BOT_PEOPLE"]))) \
         if os.environ.get("FAAB_OL_BOT_PEOPLE") else None
-    dms = st["report"] == "dms"
+    to_channel = st["channel"] and os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip()
+    # 'report both' (David 2026-12-09: "channel report plus DMs"): the report to the channel and each person theirs by
+    # DM. With 'channel' off the report goes to the owner anyway, so 'both' is then the same as 'dms'
+    both = st["report"] == "both" and bool(to_channel)
+    dms = st["report"] in ("dms", "both") and not both
     pm = roster if st["users"] and not dms else None  # 'users' off, or report by DM: nobody @mentioned in the report
+    if both and st["users"] and roster and dm_groups(issues, roster):
+        notes = notes + ["each OL team member also gets the issues on rows with their name by DM"]
     if dms:
         notes = notes + [("each OL team member gets the issues on their rows by "
                           + {"copy": "DM; copies in this thread", "off": "DM; this thread names who (no copies)",
@@ -1684,7 +1706,7 @@ def main():
                           "this thread, nothing sent to them") if roster else "report by DM, but there is no roster "
                           "(FAAB_OL_BOT_PEOPLE): no DMs"]
     summary, details = compose(issues, new_keys, source, when, max_lines=a.max_lines, people_map=pm, notes=notes,
-                               off=off, resolved=resolved)
+                               off=off, resolved=resolved, tag=not both)  # 'both': the DM tells them, no @mention too
     msg_path = report_path(stamp, "message.md")
     open(msg_path, "w", encoding="utf-8").write(summary + "\n\n---\n\n" + "\n\n---\n\n".join(details) + "\n")
     pd.DataFrame(issues, columns=["check", "cell", "tab", "who", "text", "key"]).assign(
@@ -1701,13 +1723,33 @@ def main():
         print(f"posted to Slack (report by DM): the full report to the owner; DMs to {n_sent} people, "
               f"{n_prev} previews, {n_fail} failed")
     elif a.post:  # every check posts (David 2026-12-05): the open issues until they are resolved, else an all-clear
-        to_channel = st["channel"] and os.environ.get("FAAB_OL_BOT_CHANNEL", "").strip()
         try:  # the owner's 'channel' switch: the channel, else the owner's DM
             post(to_channel or owner(), summary, details)
         except SlackError as e:
             sys.exit(str(e))
         print(f"posted to Slack ({'the channel' if to_channel else 'the owner only'}): summary + {len(details)} "
               "thread message(s)")
+        if both and roster and dm_groups(issues, roster):
+            # the DMs: their copies and notes go into a thread in the owner's DM, never into the channel
+            head = (f"*faab-ol-bot daily DMs* ({source}, {when:%Y-%m-%d %H:%M} UTC): the report is in "
+                    f"<#{to_channel}>. "
+                    + ({"copy": "Each OL team member got the issues on their rows by DM; copies in this thread.",
+                        "group": "Each OL team member got the issues on their rows in a group DM with you in it; this "
+                                 "thread names who.",
+                        "off": "Each OL team member got the issues on their rows by DM; this thread names who (no "
+                               "copies)."}[st["owner_on_dms"]]
+                       if st["users"] else "`users` is off, so nothing was sent to anyone: this thread has a preview "
+                       "of each person's DM."))
+            try:
+                top = post(owner(), head)
+            except SlackError as e:
+                sys.exit(f"the channel report was posted, the DMs were not: {e}")
+            n_sent, n_prev, n_fail = send_dms(issues, new_keys, source, when, top, st["users"], roster,
+                                              max_lines=a.max_lines, mode=st["owner_on_dms"])
+            print(f"posted to Slack (report both, the DMs): DMs to {n_sent} people, {n_prev} previews, {n_fail} failed")
+        elif both:
+            print("report both: no DMs (" + ("nobody on the OL team is named in an open issue" if roster
+                                             else "no roster: FAAB_OL_BOT_PEOPLE") + ")")
     if not a.no_state and a.post:  # only a real post moves the 'already reported' line; dry runs leave it
         json.dump({"updated": f"{when:%Y-%m-%d %H:%M} UTC", "open": sorted(keys)}, open(state_path(), "w"), indent=1)
         print(f"state: {len(keys)} open issues remembered in {state_path()}")
