@@ -42,6 +42,13 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 with no status counts as a difference. Rows the update fills by itself (blank, NEW, NEW-DUP,
                 candidate) are not reported. The next sheet update copies SeaTable's status, so a sheet that is right
                 means SeaTable needs the change. Same SeaTable read as not_in_seatable
+  incomplete_label  a SeaTable row on a cell of the sheet whose label leaves a field blank that the other rows of
+                its type fill in (David 2026-12-09: "flag SeaTable rows with incomplete labels if matching other
+                types with more complete labels"; type 'T5' alone where the other T5 rows say 'ol_intrinsic / visual
+                / T5'). The row's type = its finest filled field (type, else subsubclass, subclass, class); a
+                coarser blank field is reported when at least 3 other rows of that type, and more than half of them,
+                carry one same value there (incomplete_labels). Named: the sheet's proofreaders and the SeaTable
+                row's annotators. SeaTable rows of cells not on the sheet are not reported. Same SeaTable read
 A row's cell = its root_id_curr while that is current, else the root at its xyz. Cells are named by full root ids and
 tabs, never row numbers (rows move).
 Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (private); everything else in one folder
@@ -181,6 +188,8 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "unknown_people": "name that is not on the Users tab (write the person's initials)",  # new ones last: `checks`
     "status_vs_seatable": "status on the sheet differs from SeaTable's: which one is right? (the next sheet update "
                           "copies SeaTable's)",  # numbers stay
+    "incomplete_label": "SeaTable label leaves fields blank that the other rows of the same type fill in: complete "
+                        "it in SeaTable? (the next sheet update then shows the full label)",
 }
 # each check's heading in messages (David 2026-12-06: "make the headers to each subsection more clear ... not all
 # lowercase ... clearly different subsections", then sentence case like his examples); TITLES stays as the one-line
@@ -198,6 +207,7 @@ HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "In
     "pr_groups": "Photoreceptor assigned to >1 group",
     "unknown_people": "Unknown name (not on the Users tab)",
     "status_vs_seatable": "Conflicting `status` (differs from SeaTable)",
+    "incomplete_label": "Incomplete SeaTable label (blank where the type's other rows are filled)",
 }
 assert set(HEADINGS) == set(TITLES)
 RENAMED = {"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
@@ -322,16 +332,35 @@ def done(status):
     return bool({w.strip().lower() for w in re.split(r"[;,]", status)} & DONE)
 
 
+LABEL_FIELDS = ("superclass", "class", "subclass", "subsubclass", "type")  # coarse -> fine, as the sheet's SeaTable column joins them
+LABEL_MIN, LABEL_SHARE = 3, 0.5  # incomplete_label: at least 3 other rows of the type, and more than half of them, agree
+
+
+class Cells(dict):
+    """seatable_cells' answer, {live root: [the statuses of its SeaTable rows]}, with .rows = one dict per SeaTable
+    row (root, serial, annotator, the LABEL_FIELDS) for the incomplete_label check; None when the label columns
+    could not be read"""
+    rows = None
+
+
 def seatable_cells(c, t):
     """({live root of a SeaTable aedes_main row: [the statuses of its rows]}, note): one read-only SeaTable query
-    (supervoxel ids, statuses) and one get_roots call; a row without a supervoxel keeps its stored root_id. On no
-    access: (None, why), and the SeaTable checks (not_in_seatable, status_vs_seatable) are skipped"""
+    (supervoxel ids, statuses, and the label columns for incomplete_label) and one get_roots call; a row without a
+    supervoxel keeps its stored root_id. On no access: (None, why), and the SeaTable checks (not_in_seatable,
+    status_vs_seatable, incomplete_label) are skipped. If only the label columns cannot be read, the answer's .rows is
+    None and incomplete_label alone is skipped"""
+    q = "SELECT supervoxel_id, root_id, status{} FROM aedes_main"
     try:
         import seaserpent as ss
         tok = os.environ.get("FAAB_SEATABLE_TOKEN")
         tab = ss.Table("aedes_main", server=os.environ.get("FAAB_SEATABLE_SERVER", SEATABLE_SERVER), read_only=True,
                        progress=False, **({"base_token": tok} if tok else {}))
-        recs = tab.query("SELECT supervoxel_id, root_id, status FROM aedes_main", no_limit=True)
+        try:
+            recs = tab.query(q.format(", serial_id, annotator, " + ", ".join(f"`{f}`" for f in LABEL_FIELDS)),
+                             no_limit=True)
+            labeled = True
+        except Exception:  # a renamed label column: the status checks still run
+            recs, labeled = tab.query(q.format(""), no_limit=True), False
     except Exception as e:  # no token, no network, a changed table: skip this check only
         return None, f"SeaTable could not be read ({type(e).__name__}), so the SeaTable check was skipped"
     # exact integers: one empty cell would make a pandas column float64 and round the 17-18 digit ids
@@ -339,12 +368,46 @@ def seatable_cells(c, t):
           for r in recs]
     t = throttle(t)
     live = iter(np.asarray(c.chunkedgraph.get_roots(np.array([v for v in sv if v], dtype=np.int64))))
-    roots = collections.defaultdict(list)
+    roots, rows = collections.defaultdict(list), []
     for r, v in zip(recs, sv):
         root = str(int(next(live))) if v else str(r.get("root_id") or "").strip()
         if root not in ("", "0"):
             roots[root].append(str(r.get("status") or "").strip())
-    return dict(roots), f"{len(recs)} SeaTable rows read"
+            if labeled:
+                rows.append(dict({f: str(r.get(f) or "").strip() for f in LABEL_FIELDS}, root=root,
+                                 serial=str(r.get("serial_id") or "").strip(),
+                                 annotator=re.findall(r"[A-Za-zÀ-ÿ_]+", str(r.get("annotator") or ""))))
+    out = Cells(roots)
+    out.rows = rows if labeled else None
+    return out, f"{len(recs)} SeaTable rows read"
+
+
+def incomplete_labels(st_rows, min_peers=LABEL_MIN, share=LABEL_SHARE):
+    """SeaTable rows labeled less completely than the other rows of their type (David 2026-12-09: "flag SeaTable rows
+    with incomplete labels if matching other types with more complete labels"; two target T5 cells had type 'T5' and
+    nothing else, the other T5 rows 'ol_intrinsic / visual / T5'). A row's kind = its finest filled label field
+    (type, else subsubclass, subclass, class) and that value; its peers = the other rows of that kind. A coarser
+    field the row leaves blank counts as missing when at least `min_peers` peers, and more than `share` of all the
+    peers, carry one same value there. Returns [{row, field, value, missing: [(field, peers' value, n, peers)]}]"""
+    groups = collections.defaultdict(list)
+    for r in st_rows:
+        f = next((f for f in reversed(LABEL_FIELDS[1:]) if r.get(f)), None)
+        if f:
+            groups[(f, r[f])].append(r)
+    out = {}
+    for (f, v), g in groups.items():
+        peers = len(g) - 1
+        for coarse in LABEL_FIELDS[:LABEL_FIELDS.index(f)]:
+            cnt = collections.Counter(r[coarse] for r in g if r.get(coarse))
+            if not cnt:
+                continue
+            top, n = cnt.most_common(1)[0]
+            if n < min_peers or n <= share * peers:
+                continue
+            for r in g:
+                if not r.get(coarse):
+                    out.setdefault(id(r), dict(row=r, field=f, value=v, missing=[]))["missing"].append((coarse, top, n, peers))
+    return list(out.values())
 
 
 def settings_path():
@@ -412,8 +475,8 @@ def find_check(arg):
 
 def check(rows, notes=None, off=()):
     """the issues: list of dicts (check, key, cell, tab, text, who); a check that could not run appends a line to
-    `notes`; checks in `off` that cost a query (not_in_seatable, status_vs_seatable) are not run (the caller drops
-    the rest)"""
+    `notes`; checks in `off` that cost a query (not_in_seatable, status_vs_seatable, incomplete_label) are not run
+    (the caller drops the rest)"""
     out = []
     for x in rows:
         v = x["v"]
@@ -521,8 +584,8 @@ def check(rows, notes=None, off=()):
                             who=names, text=f"{cell}: groups {', '.join(map(str, grps))} ({'; '.join(cls)})"))
 
     # done on the sheet, but no SeaTable row on the cell (David 2026-11-24); every cell, also one on a single row
-    if "not_in_seatable" in off and "status_vs_seatable" in off:  # both turned off: no SeaTable query, no CAVE call
-        return out
+    if all(k in off for k in ("not_in_seatable", "status_vs_seatable", "incomplete_label")):
+        return out  # every SeaTable check turned off: no SeaTable query, no CAVE call
     st_cells, note = seatable_cells(c, t)
     if st_cells is None:
         if notes is not None:
@@ -566,6 +629,29 @@ def check(rows, notes=None, off=()):
                         who="; ".join(sorted({x["v"]["proofreader"].strip() for x in diff
                                               if x["v"].get("proofreader", "").strip()})),
                         text=f"{cell}: sheet " + " · ".join(parts) + f"; SeaTable '{st_text}'"))
+
+    # SeaTable label less complete than the other rows of its type (David 2026-12-09), for cells on the sheet only:
+    # the rest of aedes_main (central brain) is not this sheet's business
+    st_rows = getattr(st_cells, "rows", None)
+    if "incomplete_label" in off:
+        return out
+    if st_rows is None:
+        if isinstance(st_cells, Cells) and notes is not None:
+            notes.append("SeaTable's label columns could not be read, so the incomplete-label check was skipped")
+        return out
+    for m in incomplete_labels(st_rows):
+        r, g = m["row"], by_cell.get(m["row"]["root"])
+        if not g:
+            continue
+        names = sorted({x["v"]["proofreader"].strip() for x in g if x["v"].get("proofreader", "").strip()})
+        have = frozenset().union(*(people(n) for n in names)) if names else frozenset()
+        names += [a for a in r["annotator"] if initials(a) not in have]  # whoever labeled the row in SeaTable
+        gaps = " and no ".join(f"{f} ({n} of the {peers} other '{m['value']}' rows say '{top}')"
+                               for f, top, n, peers in m["missing"])
+        out.append(dict(check="incomplete_label",
+                        key=f"incomplete_label|{r['serial']}|{m['value']}|{'/'.join(f for f, *_ in m['missing'])}",
+                        cell=r["root"], tab=", ".join(sorted({x["tab"] for x in g})), who="; ".join(names),
+                        text=f"{r['root']}: SeaTable row {r['serial']} has {m['field']} '{m['value']}' but no {gaps}"))
     return out
 
 
