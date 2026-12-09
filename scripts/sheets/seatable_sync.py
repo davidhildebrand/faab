@@ -30,7 +30,9 @@ Always: root_id_curr -> the root at the xyz when root_id_curr is no longer curre
 but elsewhere (MISMATCH) are highlighted and get the short note 'xyz off the cell (on <root at xyz>)', nothing moved
 (notes are for the proofreaders: generated notes stay short, David 2026-10-30); notes our scripts wrote earlier are
 shortened by faab.partners.short_notes (proofreaders' text kept verbatim; 'duplicate target of <id>' dropped, never a
-row number - rows move, David 2026-11-12); statuses lowercase ('stoppped' -> 'stopped');
+row number - rows move, David 2026-11-12); statuses lowercase ('stoppped' -> 'stopped'), and every spelling of
+needs-extending ('need_extending', 'needs extending') written as SeaTable writes it (seatable_needs_extending: the
+most common such status in the newest SeaTable snapshot; David 2026-12-09);
 stale notes (faab.partners.stale_notes, 2026-11-07/08; notes are only ever cleared, never added or copied): an
 earlier 'xyz off the cell' flag and the proofreader's 'resolved' reply go when the point is on the cell again
 (highlight cleared), replies / reports of work done ('xyz coordinates and link updated') once the point is checked on
@@ -80,6 +82,30 @@ from faab.config import fig
 HL = "FFFFF9C4"
 STATUSES = ("checked", "proofread", "adequate", "review", "in progress", "stopped", "candidate")
 SPELL = {"stoppped": "stopped"}
+# 'need_extending', 'needs extending', 'Needs-Extending' ... are one status, spelled as SeaTable spells it (David
+# 2026-12-09: "fix the need_extending / needs_extending ... and lock them to whatever is used in SeaTable")
+NEEDS_EXT = re.compile(r"needs?[ _-]*extend(?:ing|ed)?")
+NEEDS_EXT_DEFAULT = "needs_extending"
+
+
+def seatable_needs_extending(path=None):
+    """SeaTable's own spelling of the needs-extending status: the most common status of that kind in the newest
+    SeaTable snapshot (figures/sheets/*_seatable_aedes_main.tsv, or `path`); NEEDS_EXT_DEFAULT when there is none"""
+    path = path or next(iter(sorted(glob.glob(fig("*_seatable_aedes_main.tsv")), reverse=True)), None)
+    if not path:
+        return NEEDS_EXT_DEFAULT
+    st = pd.read_csv(path, sep="\t", dtype=str, usecols=["status"]).status.dropna().str.strip()
+    hit = st[st.str.lower().map(lambda t: bool(NEEDS_EXT.fullmatch(t)))]
+    return hit.value_counts().index[0] if len(hit) else NEEDS_EXT_DEFAULT
+
+
+def status_spelling(st, needs_word=NEEDS_EXT_DEFAULT):
+    """a typed status in the sheet's spelling: lowercase for the known words, 'stoppped' -> 'stopped', every
+    needs-extending variant -> SeaTable's word; anything else is returned unchanged"""
+    low = SPELL.get(st.strip().lower(), st.strip().lower())
+    if NEEDS_EXT.fullmatch(low):
+        return needs_word
+    return low if low in STATUSES else st
 TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe)
         "T4T5s",  # 2026-11-12, scripts/sheets/t4t5_tab.py
         "SynCutouts",  # 2026-12-01 scripts/sheets/cutouts_tab.py (David named the tab); only trimmed / dates fixed here
@@ -344,6 +370,7 @@ def main():
     if a.clear_fill:
         clear_fill(wb, B, a.clear_fill)
     ann_diffs = []  # annotations that differ from SeaTable's label: listed, never overwritten (David 2026-11-20)
+    needs_word = seatable_needs_extending()  # SeaTable's spelling of needs_extending (David 2026-12-09)
 
     # stale vs MISMATCH: one CAVE call
     curr_of = lambda x: s(x["values"].get("root_id_curr"))
@@ -401,8 +428,8 @@ def main():
         # --- spelling / misplaced values
         st = v.get("status", "")
         if "status" in cols:
-            low = SPELL.get(st.lower(), st.lower())
-            if low in STATUSES and st != low:
+            low = status_spelling(st, needs_word)
+            if st != low:
                 B.put(tab, r, cols["status"], low, "status lowercase / spelling")
                 st = low
         if col("SeaTable"):
