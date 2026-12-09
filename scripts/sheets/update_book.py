@@ -22,7 +22,7 @@ nobody worked on them; newly qualifying cells added); the tabs it changes are ex
 goes to tmp/<stamp>_update_<step>.log; the summaries and the exports
 (figures/sheets/<stamp>_FAABopticlobetargets-<tab>.xlsx) are printed.
 Usage: update_book.py BACKUP.xlsx [--edits E.json] [--add-inputs | --add-in2] [--no-t4t5-sort]
-       [--home-sort T4T5s ... [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
+       [--t4t5-block-top] [--home-sort T4T5s ... [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
 --clear-fill (2026-12-05, one-off): the sync removes these fill colors from the tracking tabs (not SynCutouts)."""
 import argparse
 import os
@@ -59,6 +59,8 @@ def main():
     ap.add_argument("--add-inputs", action="store_true")
     ap.add_argument("--add-in2", action="store_true")
     ap.add_argument("--no-t4t5-sort", action="store_true", help="skip scripts/partners/t4t5_sort.py")
+    ap.add_argument("--t4t5-block-top", action="store_true",
+                    help="t4t5_sort.py moves the target T4/T5 block (PR+3) to the top of PRg1toT4T5 and titles it T4T5")
     ap.add_argument("--no-membership", action="store_true", help="skip scripts/sheets/membership_check.py --apply")
     ap.add_argument("--export", nargs="+", default=[], help="tabs the sync exports even when it changes nothing there")
     ap.add_argument("--home-sort", nargs="+", default=[], metavar="TAB",
@@ -91,7 +93,8 @@ def main():
         tabs_m = re.search(r"changed tabs: ?(.*)", out).group(1).split()
         export = ["--export", *dict.fromkeys(a.export + (export[1:] if export else []) + tabs_m)] if tabs_m or export else export
     if not a.no_t4t5_sort:  # every update (David 2026-11-12): spatial order + putative-LMC notes of the T4T5 blocks
-        out = run("t4t5_sort", [os.path.join(SCRIPTS, "partners", "t4t5_sort.py"), "--book", book], stamp)
+        out = run("t4t5_sort", [os.path.join(SCRIPTS, "partners", "t4t5_sort.py"), "--book", book]
+                  + (["--targets-block-top"] if a.t4t5_block_top else []), stamp)
         book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
         # the sort marks PR groups too; keep the tabs earlier steps (membership) changed
         export = ["--export", *dict.fromkeys((export[1:] if export else a.export) + ["PRg1toT4T5", "PRs"])]

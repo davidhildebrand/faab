@@ -150,7 +150,7 @@ def main():
     for r in range(1, ws.max_row + 1):
         t = s(ws.cell(r, 1).value)
         new = t
-        if t.startswith(("hop-3", "PR+3")):
+        if t.startswith(("hop-3", "PR+3", "T4T5 (")):
             new = re.sub(r"(\d+) T4/T5 candidates", lambda m: f"{int(m.group(1)) - len(targets)} T4/T5 candidates", t)
         elif r in blocks_dropped:
             new = re.sub(r"(\d+) (further cells|cells)", lambda m: f"{int(m.group(1)) - blocks_dropped[r]} {m.group(2)}", t, 1)

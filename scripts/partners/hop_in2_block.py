@@ -26,7 +26,7 @@ The tab is taken as it is in BOOK (proofreaders' edits, styles and links kept):
           other rows (2026-11-08 rule; tracked_in names them); very large cells (>= --large-cable um or >=
           --large-outside outside the right optic lobe) go to a LOW PRIORITY block. Rows: most seeds fed first, then
           most targets reached, then most synapses.
-  layout  title lines, T4T5-1, T4T5-2, PR+1, PR+2, PR+3, the LOW PRIORITY blocks (paths, T4T5-1, T4T5-2), the 'not a
+  layout  title lines, T4T5 (the targets = PR+3; first since 2026-12-08), T4T5-1, T4T5-2, PR+1, PR+2, the LOW PRIORITY blocks (paths, T4T5-1, T4T5-2), the 'not a
           T4/T5 target' block(s), the notes (renamed; T4T5-2 and stage-name notes added). Rows move with their styles,
           links and heights; 'rN' / '<tab> rN' references in notes / tracked_in of every tab follow
           (faab.partners.reconcile.renumber_refs).
@@ -62,12 +62,13 @@ KINDS = [  # (kind, title pattern) in the order tried
     ("in2", r"(hop-in-2|T4T5-2)\b"), ("low_in2", r"LOW PRIORITY - very large (hop-in-2|T4T5-2)\b"),
     ("in1", r"(more inputs \(hop 'in'\)|hop-in-1\b|T4T5-1 \()"),
     ("low_in1", r"LOW PRIORITY - very large (input|hop-in-1|T4T5-1) cells"),
-    ("hop1", r"(hop-1|PR\+1) \("), ("hop2", r"(hop-2|PR\+2) \("), ("hop3", r"(hop-3|PR\+3) \("),
+    ("hop1", r"(hop-1|PR\+1) \("), ("hop2", r"(hop-2|PR\+2) \("), ("hop3", r"(hop-3|PR\+3|T4T5) \("),
     ("low_path", r"LOW PRIORITY - very large cells on these paths"),
     ("dropped", r"(revised, )?not a T4/T5 target"),
     ("notes", r"note:"),
 ]
-ORDER = ["preamble", "in1", "in2", "hop1", "hop2", "hop3", "low_path", "low_in1", "low_in2", "dropped", "notes"]
+# hop3 = the target T4/T5 cells: first since 2026-12-08 (David: a "T4T5" block; the PR+3 block moved up and retitled)
+ORDER = ["preamble", "hop3", "in1", "in2", "hop1", "hop2", "low_path", "low_in1", "low_in2", "dropped", "notes"]
 HOP_VALUES = {"1", "2", "3", "in", "in-1", "in-2", "not T4/T5", "hop", "PR+1", "PR+2", "PR+3", "T4T5-1", "T4T5-2",
               "PR+3, not T4/T5", "notT4T5-1"}
 EXCLUDE_SEEDS = {  # wide-field hop-in-1 cells whose inputs are not followed (David 2026-11-10)
@@ -391,7 +392,7 @@ def main():
             B.put(a.tab, nr, 1, new, why_n)
     stage = {"hop-1 (1st stage)": "PR+1 (1 connection downstream of the PRs)",
              "hop-2 (2nd stage)": "PR+2 (2 connections downstream of the PRs)",
-             "hop-3 (3rd stage = targets)": "PR+3 (3 connections downstream of the PRs = the targets)"}
+             "hop-3 (3rd stage = targets)": "T4T5 (the targets = PR+3, 3 connections downstream of the PRs)"}
     generic = lambda t: re.sub(r'\bhop-([123])\b', r"PR+\1", t)
     for o, nr in new_of.items():
         t = s(ws.cell(nr, 1).value)

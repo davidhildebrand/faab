@@ -18,7 +18,7 @@ terminal spacing; the other neuropils scaled to the same number of columns).
       explains it; the T4T5s title says the new order. A tab whose cells have no synapses in the right optic lobe is
       left as it is (the Mi1s tab: its cells are in the LEFT optic lobe).
 --targets-first  (David 2026-12-08: "pull them up in the T4T5s sheet/tab") with --tabs: the PR group 1 target cells
-      (the PR+3 block of the PRg1toT4T5 tab; ids from the lines JSON, followed to their current roots) go first in
+      (the T4T5 = PR+3 block of the PRg1toT4T5 tab; ids from the lines JSON, followed to their current roots) go first in
       each block, by distance, column A light blue; the title and the note say so.
 --targets-up  with --tabs, instead of the sort: ONLY the target rows move to the top of their block; every other row
       keeps its place and no distance is recomputed (no synapse queries; one live-root check).
@@ -91,9 +91,9 @@ GROUP_REF = re.compile(r"(?<![A-Za-z])(groups?|grps?)([\s_#]+)(\d+(?:\s*(?:,|and
 OTHER_REF = re.compile(r"\b(PRs?\s+groups?)(\s+)(\d+(?:\s*(?:,|and|&|/)\s*\d+)*)", re.I)
 AXIS_COLOR = "#F0E442"  # Okabe-Ito yellow
 TARGET_FILL = "FFCCE8F8"  # light tint of Okabe-Ito sky blue, as the path rows of the PRg1toT4T5 tab (t4t5_sort)
-TARGETS_TXT = ("; the PR group 1 target cells (the PR+3 block of the PRg1toT4T5 tab) first in each block, column A "
+TARGETS_TXT = ("; the PR group 1 target cells (the T4T5 block of the PRg1toT4T5 tab) first in each block, column A "
                "light blue")
-TARGETS_NOTE = (" The PR group 1 target cells (the PR+3 block of the PRg1toT4T5 tab, column A light blue) come first "
+TARGETS_NOTE = (" The PR group 1 target cells (the T4T5 block of the PRg1toT4T5 tab, column A light blue) come first "
                 "in each block, by distance.")
 CONF = {"annotated": 0, "high": 1, "medium": 2, "low": 3}  # T4T5s confidence tiers
 LOG = []

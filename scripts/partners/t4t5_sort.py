@@ -78,6 +78,7 @@ ME_COL_UM = HC.ME_COL_UM
 GROUPS = [(2, "up to 2"), (3, "2-3"), (4, "3-4"), (np.inf, "more than 4")]
 DIST = "distance from PR group 1 column (columns apart)"
 IDS = re.compile(r"\d{15,}")
+T4T5_TITLE = "T4T5 (the targets = PR+3, 3 connections downstream of the PRs)"
 KIND_HOP = {"in1": "T4T5-1", "low_in1": "T4T5-1", "in2": "T4T5-2", "low_in2": "T4T5-2"}
 MAIN_OF = {"low_in1": "in1", "low_in2": "in2"}
 COUNTED = {"in1": "T4T5-1", "low_in1": "T4T5-1", "in2": "T4T5-2", "low_in2": "T4T5-2", "hop1": "PR+1", "hop2": "PR+2",
@@ -200,6 +201,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--book", required=True)
     ap.add_argument("--tab", default="PRg1toT4T5")
+    ap.add_argument("--targets-block-top", action="store_true",
+                    help="move the block of the target T4/T5 cells (PR+3) to the top of the tab, above T4T5-1, and "
+                         "title it T4T5 (David 2026-12-08); the rows keep hop PR+3")
     a = ap.parse_args()
     stamp = utc_stamp()
     wb = openpyxl.load_workbook(a.book)
@@ -527,7 +531,19 @@ def main():
             dest = target_of.get(x["row"], b["kind"])
             key_of[x["row"]] = (tier(x, KIND_HOP[dest] == "T4T5-2"), x["grp"], i if dest == b["kind"] else 10000 + i)
     plan, kept_blocks = [], []
-    for b in blocks:
+    plan_blocks = list(blocks)
+    if a.targets_block_top:  # the targets' block right after the title lines; every other block keeps its order
+        tb = [b for b in plan_blocks if b["kind"] == "hop3"]
+        if len(tb) != 1:
+            raise SystemExit(f"{a.tab}: {len(tb)} target (PR+3) blocks; nothing written")
+        rest = [b for b in plan_blocks if b is not tb[0]]
+        k = max((i for i, b in enumerate(rest) if b["kind"] == "preamble"), default=-1) + 1
+        if plan_blocks.index(tb[0]) != k:
+            plan_blocks = rest[:k] + tb + rest[k:]
+            B.log.append(dict(tab=a.tab, row=tb[0]["first"], column="block", old="after PR+2", new="top of the tab",
+                              why="T4T5 block (the targets) first"))
+            print(f"target block (rows {tb[0]['first']}-{tb[0]['last']}) moved to the top of the tab", flush=True)
+    for b in plan_blocks:
         kind = b["kind"]
         if kind in ("preamble", "notes") or id(b) not in hdr_of:
             body = [("old", r) for r in range(b["first"], b["last"] + 1)]
@@ -605,6 +621,12 @@ def main():
     # ---- titles: cell counts and the order clause
     blocks2, _ = HIB.blocks_of(ws, width0)
     for b in blocks2:
+        if a.targets_block_top and b["kind"] == "hop3":
+            t = s(ws.cell(b["first"], 1).value)
+            u = re.sub(r"^PR\+3 \(3 connections downstream of the PRs = the targets\)", T4T5_TITLE, t)
+            u = u if u != t or t.startswith("T4T5 (") else re.sub(r"^PR\+3 \(", "T4T5 (the targets = PR+3; ", t)
+            if u != t:
+                B.put(a.tab, b["first"], 1, u, "block title: T4T5")
         if b["kind"] not in COUNTED:
             continue
         want = COUNTED[b["kind"]]
