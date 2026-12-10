@@ -28,6 +28,12 @@ for a compact patch, i.e. stripes ~2-4 columns wide with a shared direction (con
 coordinate. NOT resolved: whether a rib splits into single rows (the dendrite base from an L2 skeleton is only good
 to ~3 um, and only the midpoint of each crossing is used). The flat chart of the midpoints is distorted (they lie
 along ribs, not on a filled sheet): read the section panels as a picture, the numbers come from 3D distances.
+CORRECTION (2026-12-10, chiasm_patch.py: full-resolution cross-sections of one patch each): there are NO ribs and
+no dropped axis in those patches. The fibers are a continuous packed field and the map is kept in both directions.
+The 'one axis kept (R2 0.94-0.98), the other dropped' above came from the distorted flat chart of the midpoints, and
+the groups / ribs from L2 paths that pass a median ~1 um (a quarter > 2.3-2.8 um) from the real fiber. Read the
+RESULTS above and below as what the coarse skeletons show, not as anatomy; the 3D-distance numbers (nearest fiber,
+group thickness) stand as measured.
 'sharp' (2026-12-10, David: "Go ahead with the chiasm: sharpen positions and count the ribs"): see sharp().
 RESULTS: (a) the dendrite's synapse centroid, corrected per lobula-plate layer, is NOT sharper than the skeleton
 base: centroids scatter 3.5-5.7 um around the base (dendrite shape, missing branches), and every group comes out
