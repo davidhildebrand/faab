@@ -1740,16 +1740,33 @@ def main():
                                "copies)."}[st["owner_on_dms"]]
                        if st["users"] else "`users` is off, so nothing was sent to anyone: this thread has a preview "
                        "of each person's DM."))
-            try:
+            try:  # no exit when this fails: the channel has its report, and a failed check would post it again
                 top = post(owner(), head)
             except SlackError as e:
-                sys.exit(f"the channel report was posted, the DMs were not: {e}")
-            n_sent, n_prev, n_fail = send_dms(issues, new_keys, source, when, top, st["users"], roster,
-                                              max_lines=a.max_lines, mode=st["owner_on_dms"])
-            print(f"posted to Slack (report both, the DMs): DMs to {n_sent} people, {n_prev} previews, {n_fail} failed")
+                print(f"report both: the channel report was posted, the DMs were NOT sent: {e}")
+            else:
+                n_sent, n_prev, n_fail = send_dms(issues, new_keys, source, when, top, st["users"], roster,
+                                                  max_lines=a.max_lines, mode=st["owner_on_dms"])
+                print(f"posted to Slack (report both, the DMs): DMs to {n_sent} people, {n_prev} previews, "
+                      f"{n_fail} failed")
         elif both:
-            print("report both: no DMs (" + ("nobody on the OL team is named in an open issue" if roster
-                                             else "no roster: FAAB_OL_BOT_PEOPLE") + ")")
+            n_named = sum(1 for i in issues if i.get("who"))
+            n_team = len({e["slack"] for e in (roster or {}).values() if e["team"] and e["slack"]})
+            print("report both: no DMs (" + ("no roster: FAAB_OL_BOT_PEOPLE" if not roster else
+                                             "nobody in the roster is an OL team member with a member id" if not n_team
+                                             else "nobody on the OL team is named in an open issue") + ")")
+            # the rows name people and the roster cannot reach anyone: a setup fault, so the owner is told (2026-12-10:
+            # a 'both' run that sent no DMs said nothing). Quiet when the roster is fine and only others are named
+            if n_named and not n_team and owner():
+                why = ("the roster has no OL team member with a Slack member id (`teamOL` and `slack` in people.json; "
+                       "guide, Part 6)." if roster else
+                       "this machine has no roster: `FAAB_OL_BOT_PEOPLE` is not set in the bot's config, or the file "
+                       "it names is empty (guide, Part 6).")
+                try:
+                    post(owner(), f"*faab-ol-bot daily DMs* ({source}, {when:%Y-%m-%d %H:%M} UTC): the report is in "
+                                  f"<#{to_channel}>. No DMs went out: " + why)
+                except SlackError as e:
+                    print(f"report both: the note to the owner was not sent: {e}")
     if not a.no_state and a.post:  # only a real post moves the 'already reported' line; dry runs leave it
         json.dump({"updated": f"{when:%Y-%m-%d %H:%M} UTC", "open": sorted(keys)}, open(state_path(), "w"), indent=1)
         print(f"state: {len(keys)} open issues remembered in {state_path()}")
