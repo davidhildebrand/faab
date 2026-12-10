@@ -61,6 +61,11 @@ def classes(roots, size, ct1, like, t45):
     return c
 
 
+def rec_one(o, i, roots):
+    """the dendrite cells with any synapse (either way) with the given roots; o = dendrite -> X, i = X -> dendrite"""
+    return set(o[o.post_root.isin(roots)].pre_root) | set(i[i.pre_root.isin(roots)].post_root)
+
+
 def aedes(run, scan):
     d = run_dir(run)
     R = pd.read_parquet(scan).set_index("root")
@@ -78,7 +83,7 @@ def aedes(run, scan):
     fr = FT.load_aedes(run)
     F, L = fr["faces"]["ME"], fr["lo"]
     snap = synsnap.Snapshot(auto_refresh=False, log=lambda *_: None)
-    rows, link_ids = [], []
+    rows, link_ids, breakdown = [], [], []
     for reg, T, name in (("ME", T4, "T4"), ("LO", T5, "T5")):
         E = S[S.roi == labs.index(f"{reg}_R")]
         pre_t, post_t = E.pre_root.isin(T).to_numpy(), E.post_root.isin(T).to_numpy()
@@ -183,6 +188,26 @@ def aedes(run, scan):
               f"reciprocal with one {big.pattern_reciprocal[~big.ct1_any].mean():.0%}; median inputs with / without CT1: "
               f"{big.inputs[big.ct1_any].median():.0f} / {big.inputs[~big.ct1_any].median():.0f}; home square covered: "
               f"with CT1 {big.home_covered[big.ct1_any].mean():.0%}, without {big.home_covered[~big.ct1_any].mean():.0%}")
+        # ---- CT1 and CT1-like separately (David 2026-12-10: "CT1 breakdown table with Aedes CT1 and CT1-like
+        # separated into different columns")
+        brk = []
+        for nm, r in (("CT1", [ct1]), ("CT1-like", [like]), ("CT1 + CT1-like", [ct1, like])):
+            a = set(o[o.post_root.isin(r)].pre_root)
+            b = set(i[i.pre_root.isin(r)].post_root)
+            in_sq = set(sq.reindex(E[E.pre_root.isin(r) | E.post_root.isin(r)].id.to_numpy()).dropna()) & layer
+            brk.append(dict(layer=reg, cells=name, cell=nm, synapses_in_dataset=int(size.reindex(r).sum()),
+                            receives_from_dendrites=int(o.post_root.isin(r).sum()), gives_to_dendrites=int(i.pre_root.isin(r).sum()),
+                            share_of_dendrite_output=float(o.post_root.isin(r).mean()),
+                            share_of_dendrite_input=float(i.pre_root.isin(r).mean()),
+                            cells_any=float(big.index.isin(a | b).mean()), cells_both_ways=float(big.index.isin(a & b).mean()),
+                            cells_any_n=int(big.index.isin(a | b).sum()), layer_squares=len(in_sq) / len(layer)))
+        only = (big.index.isin(rec_one(o, i, [ct1])) & ~big.index.isin(rec_one(o, i, [like])),
+                big.index.isin(rec_one(o, i, [like])) & ~big.index.isin(rec_one(o, i, [ct1])),
+                big.index.isin(rec_one(o, i, [ct1])) & big.index.isin(rec_one(o, i, [like])))
+        print(f"   CT1 and CT1-like separately ({name} cells with >= 40 inputs: {len(big):,}; with CT1 only {only[0].mean():.0%}, "
+              f"CT1-like only {only[1].mean():.0%}, both {only[2].mean():.0%}):")
+        print(pd.DataFrame(brk).drop(columns=["layer", "cells"]).round(3).to_string(index=False))
+        breakdown.extend(brk)
         # ---- the segments
         K = Xr[Xr.pattern].copy()
         both_ = pd.concat([o[["id", "post_root"]].set_axis(["id", "x"], axis=1), i[["id", "pre_root"]].set_axis(["id", "x"], axis=1)])
@@ -211,6 +236,7 @@ def aedes(run, scan):
                          cells_big=len(big), ct1_any=float(big.ct1_any.mean()), ct1_reciprocal=float(big.ct1_reciprocal.mean()),
                          no_ct1_with_pattern=float(big.pattern_any[~big.ct1_any].mean())))
     pd.DataFrame(rows).to_csv(os.path.join(d, "ct1_orphans_summary.tsv"), sep="\t", index=False)
+    pd.DataFrame(breakdown).to_csv(os.path.join(d, "ct1_breakdown.tsv"), sep="\t", index=False)
     spec = {"neurons": [{"name": f"CT1 {ct1}", "color": "#0072B2", "ids": [str(ct1)]},
                         {"name": f"CT1-like {like}", "color": "#E69F00", "ids": [str(like)]}]
             + [{"name": f"unattached segments wired like CT1, on {nm} dendrites ({len(v)} largest)", "color": col, "ids": v}
