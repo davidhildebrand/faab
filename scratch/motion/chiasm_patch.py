@@ -287,6 +287,11 @@ def analyze(run, typ):
     print(f"   (one row of columns would be {ROWS[typ] / sv_[0]:.1f} um from the next in this section, one column "
           f"{COLS[typ] / sv_[1]:.1f} um from the next along a row; the across-rib direction is {np.degrees(np.arctan2(n2[1], n2[0])) % 180:.0f} deg)")
     P.to_csv(os.path.join(d, f"chiasm_patch_{typ}.tsv"), sep="\t", index=False)
+    # the census fibers in section coordinates rotated so that 'across' is the across-rib direction (chiasm_explain.py)
+    g.assign(sec_across=s_, sec_along=along, den_across=a, den_along=B @ np.array([-wdir[1], wdir[0]])).to_csv(
+        os.path.join(d, f"chiasm_patch_{typ}_census.tsv"), sep="\t", index=False)
+    Z.assign(sec_across=Z[["p1", "p2"]].to_numpy(float) @ n2, sec_along=Z[["p1", "p2"]].to_numpy(float) @ np.array([-n2[1], n2[0]]))[
+        ["root", "area_um2", "type", "sec_across", "sec_along"]].to_csv(os.path.join(d, f"chiasm_patch_{typ}_section.tsv"), sep="\t", index=False)
     summ = dict(type=typ, profiles=len(Z), axon_profiles=len(ax_), census_fibers=len(g), path_error_um=float(np.median(dev)) if len(dev) else np.nan,
                 r2_a=float(r2[0]), r2_b=float(r2[1]), magnification_across=float(sv_[0]), magnification_along=float(sv_[1]),
                 comb_census=cm_t[3], comb_census_peak_um=cm_t[4], comb_all=cm_a[3], comb_all_peak_um=cm_a[4],
