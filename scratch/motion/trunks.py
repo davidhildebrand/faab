@@ -36,8 +36,11 @@ that cross one slab are found again 3 um deeper: most are arbor branches, so 'tr
   with at most one of each type. The medulla cells' own neurites are not yet with the bundles at that depth.
 ARTIFACT: profiles crossing one slab show a strong ~11.5 um pattern along the slab's own axes (storage / supervoxel
 chunk faces; pieces under MIN_SV voxels are not named). Leave those directions out (periodic(skip=(0, 90))).
+STACK (2026-12-10, David: "Go ahead with the stack of slabs to follow the bundles ... just make sure CAVE is queried
+slowly"): fetch RUN stack reads the 19 depths of STACK (0.02 to 0.75, 2-3.5 um apart); get_roots calls are CAVE_GAP
+= 15 s apart (23 calls for the 14 new slabs). The analysis is trunks_stack.py.
 Writes figures/motion/<run>/trunks.pkl (the cutouts, cached), trunks_profiles.tsv.
-Usage: trunks.py fetch RUN [DEPTH ...] | profiles RUN | fly_fetch"""
+Usage: trunks.py fetch RUN [DEPTH ... | stack] | profiles RUN | fly_fetch"""
 import json
 import os
 import pickle
@@ -55,7 +58,9 @@ from common import run_dir  # noqa: E402
 SIZE, THICK = 40.0, 1.0                 # um: side of the patch, thickness of a slab
 DEPTHS = (0.50, 0.54, 0.46, 0.10, 0.75)  # medulla depth of the slabs (0.45-0.55 = the layer with the fewest synapses)
 REF = 0.50                              # the slab whose centre and axis define the patch
+STACK = (0.02, 0.06, 0.10, 0.14, 0.18, 0.22, 0.26, 0.30, 0.34, 0.38, 0.42, 0.46, 0.50, 0.54, 0.58, 0.62, 0.66, 0.70, 0.75)
 MIN_SV = 100                            # voxels of a supervoxel in a slab to be named (~0.005 um3)
+CAVE_GAP = 15.0                         # s between get_roots calls (David 2026-12-10: "make sure CAVE is queried slowly")
 VOXVOL = 0.032 * 0.032 * 0.045
 X = ["x", "y", "z"]
 
@@ -151,6 +156,15 @@ def read_slab(vol, res, off, cs, c, a, e1, e2, s):
                 background=nz / max(nm, 1), s=float(s))
 
 
+def slim(sl):
+    """a slab with only the supervoxels that get a name (>= MIN_SV voxels) and the touching pairs among them (what
+    profiles() uses; a third of the size)"""
+    keep = sl["stat"][:, 0] >= MIN_SV
+    sv, pr = sl["sv"][keep], sl["pairs"]
+    pr = pr[np.isin(pr[:, 0], sv) & np.isin(pr[:, 1], sv)]
+    return dict(sl, sv=sv, stat=sl["stat"][keep], pairs=pr)
+
+
 def fetch(run, depths=DEPTHS):
     import caveclient
     from cloudvolume import CloudVolume
@@ -184,10 +198,11 @@ def fetch(run, depths=DEPTHS):
         t0 = time.time()
         print(f"  depth {dep:.2f}: slab {s:+.1f} um along the axis from the centre", flush=True)
         sl = read_slab(vol, res, off, cs, c, a, e1, e2, s)
+        n_all = len(sl["sv"])
+        sl = slim(sl)
         cache["slabs"][dep] = sl
-        big = int((sl["stat"][:, 0] >= MIN_SV).sum())
-        print(f"  depth {dep:.2f}: {sl['chunks']} chunks, {len(sl['sv']):,} supervoxels ({big:,} of >= {MIN_SV} voxels), "
-              f"{len(sl['pairs']):,} touching pairs, background {sl['background']:.1%} ({time.time() - t0:.0f} s)", flush=True)
+        print(f"  depth {dep:.2f}: {sl['chunks']} chunks, {n_all:,} supervoxels ({len(sl['sv']):,} of >= {MIN_SV} voxels), "
+              f"{len(sl['pairs']):,} touching pairs among those, background {sl['background']:.1%} ({time.time() - t0:.0f} s)", flush=True)
         pickle.dump(cache, open(p, "wb"))
     sv2root = cache["sv2root"]
     need = sorted({int(v) for sl in cache["slabs"].values() for v in sl["sv"][sl["stat"][:, 0] >= MIN_SV] if int(v) not in sv2root})
@@ -196,7 +211,7 @@ def fetch(run, depths=DEPTHS):
     for i in range(0, len(need), 50000):
         chunk = np.array(need[i:i + 50000], dtype=np.int64)
         for attempt in (1, 2):
-            t = throttle(t, 5.0)
+            t = throttle(t, CAVE_GAP)
             try:
                 roots = np.asarray(client.chunkedgraph.get_roots(chunk, timestamp=when)).astype(np.int64)
                 break
@@ -360,7 +375,7 @@ if __name__ == "__main__":
     if a_ == ["fly_fetch"]:
         fly_fetch()
     elif len(a_) >= 2 and a_[0] == "fetch":
-        fetch(a_[1], tuple(float(v) for v in a_[2:]) or DEPTHS)
+        fetch(a_[1], STACK if a_[2:] == ["stack"] else tuple(float(v) for v in a_[2:]) or DEPTHS)
     elif len(a_) == 2 and a_[0] == "profiles":
         cmd_profiles(a_[1])
     else:

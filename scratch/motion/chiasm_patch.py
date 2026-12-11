@@ -18,6 +18,11 @@ Analysis (per type; positions are moved along the mean fiber direction onto the 
              ct1_terminals.py on all axon-sized profiles
   lines      stripes(): the strongest periodic arrangement of the profiles over all directions and periods 0.6-5 um,
              against jittered points
+CORRECTION 2026-12-10 (chiasm_wide.py, chiasm_fly.py): a 24 um patch at a DENSE SPOT sits inside ONE band. In a
+60 um section the T4 / T5 fibers run in separate dense bands, each from a stripe of the map ~3 columns wide, the
+bands in map order (the 'ribs' of chiasm_bundles.py were real). So read the results below as 'WITHIN a band the map
+is continuous, with no single-row sheets', not as 'no ribs'. Also: the comb was looked for along the SQUEEZED
+direction and the line test stopped at 5 um; the fly's sheets stack along the KEPT direction, ~10 um apart.
 RESULTS 2026-12-10 (one 24 um patch each at a dense spot of the T5 and of the T4 crossing; 5 slabs, 3 CAVE calls
 each). The chiasm there is a continuous, tightly packed field of thin fibers: 2,761 / 2,568 axon-sized profiles
 (diameter ~0.31 um, nearest profile 0.22 um, 3.7-3.9 per um2), of which 190 / 151 are census T5 / T4 with a dendrite

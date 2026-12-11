@@ -1,4 +1,7 @@
 """Rows or a continuous map? An explainer figure for the full-resolution chiasm patches of chiasm_patch.py.
+CORRECTED 2026-12-10 by chiasm_wide.py / chiasm_fly.py: the 24 um patches sat INSIDE one band of fibers. At 60 um the
+fibers run in separate bands (~3 rows of columns each); this figure shows only that there are no single-row sheets
+within a band.
 (David 2026-12-10: "I'm still not exactly sure what the row vs continuous situation is... maybe showing a figure
 panel or two could help me grasp it?")
 
@@ -112,10 +115,15 @@ def main(run):
     html = ("<!doctype html><meta charset='utf-8'><title>Chiasm: rows or a continuous map?</title>"
             "<body style='font-family:Helvetica,Arial,sans-serif;max-width:1500px;margin:24px auto;line-height:1.45'>"
             "<h1>Second optic chiasm: rows or a continuous map?</h1>"
+            "<p style='border:2px solid #D55E00;padding:10px'><b>Correction (2026-12-10, later the same day):</b> these 24 um "
+            "sections are too small. A 60 um section shows that the fibers DO run in separate bands, each from a stripe of "
+            "the map about three columns wide; each 24 um patch sat inside one band. What is shown here holds only WITHIN a "
+            "band: there the map is continuous, without single-row sheets. See chiasm_fly.html (fly against Aedes).</p>"
             "<p>Each figure compares a simulation (top) with the data (bottom) for one 24 um cross-section of the chiasm. "
             "The simulation shows what the section would look like if the fibers from one row of columns crossed together "
-            "as a sheet, separate from the next row. The data show a packed field with no sheets: a fiber's position still "
-            "tells where its dendrite sits, but smoothly, without steps.</p>" + "".join(parts) + "</body>")
+            "as a sheet, separate from the next row. Within this small patch the data show a packed field with no "
+            "single-row sheets: a fiber's position still tells where its dendrite sits, but smoothly, without steps.</p>"
+            + "".join(parts) + "</body>")
     hp = os.path.join(d, "chiasm_explain.html")
     open(hp, "w").write(html)
     print(f"written {hp}")
