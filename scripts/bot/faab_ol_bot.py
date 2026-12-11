@@ -846,13 +846,16 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
             print(f"copy to the owner failed: {e}")
         time.sleep(pause)
 
+    n_group, refused = 0, {}  # 'group': how many went to a group DM, and Slack's reasons for the ones that did not
     for member, g in sorted(dm_groups(issues, people_map).items(), key=lambda kv: kv[1]["label"].lower()):
         to, why = member, ""
         if users_on and mode == "group":
             try:
                 to = group_dm(member)
+                n_group += 1
             except SlackError as e:
                 why = f" (1:1, because the group DM could not be opened: {e})"
+                refused[str(e)] = refused.get(str(e), 0) + 1
         grouped = to != member
         msgs = person_dm(g["label"], g["items"], new_keys, source, when, max_lines, member=member if grouped else None)
         how = "sent"
@@ -875,6 +878,24 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
     if quiet:
         note(("Sent in a group DM with you in it: " if mode == "group"
               else "Sent by DM, with no copy here (`owner_on_dms off`): ") + ", ".join(quiet) + ".")
+    if users_on and mode == "group":
+        # 2026-12-11: the log said 'DMs to 17 people' whether they went to group DMs or fell back to 1:1, and the
+        # reason was only inside the thread. Say it in the log (Slack's error text only), and to the owner in a
+        # message of its own, not in the thread
+        print(f"owner_on_dms group: {n_group} in a group DM with the owner, {sum(refused.values())} 1:1 instead"
+              + ("".join(f"; {n} x {why}" for why, n in refused.items())))
+        if refused:
+            n_ref = sum(refused.values())
+            try:
+                slack("chat.postMessage", channel=top["channel"], unfurl_links=False, unfurl_media=False,
+                      text=(f"*Group DMs could not be opened* for {n_ref} of {n_ref + n_group} people, so each of them got "
+                            "a 1:1 DM from me instead (copies are in the thread of my message above). Slack's reason: "
+                            + "; ".join(f"`{why}` ({n} x)" for why, n in refused.items())
+                            + (". To fix it: add the bot scope `mpim:write` to the app and reinstall it to the workspace "
+                               "(guide, Part 2). No restart is needed; the next check then opens the group DMs."
+                               if any("missing_scope" in w or "mpim:write" in w for w in refused) else ".")))
+            except SlackError as e:
+                print(f"note to the owner about the group DMs failed: {e}")
     return sent, previews, failed
 
 
