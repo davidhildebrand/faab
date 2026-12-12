@@ -17,7 +17,7 @@ from faab.partners.sheet import utc_stamp
 
 WIKI = os.path.join(REPO, "docs", "wiki")
 PAGES = [("README", "README"), ("SeaTable-dos-and-donts", "SeaTable dos and don'ts"),
-         ("Proofreading-guide", "Proofreading guide")]
+         ("Proofreading-guide", "Proofreading guide"), ("Common-errors", "Common errors")]
 
 
 def slug(text, sep="-"):

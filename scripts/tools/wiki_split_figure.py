@@ -1,7 +1,7 @@
-"""Draw the wiki's 'point after a cleave' schematic (docs/wiki/images/point-after-cleave.png): a cell with its xyz on
-a side branch, the same after the side branch is cleaved off (the xyz goes with the cut-off piece), and the fix (a new
+"""Draw the wiki's 'point after a split' schematic (docs/wiki/images/point-after-split.png): a cell with its xyz on
+a side branch, the same after the side branch is split off (the xyz goes with the cut-off piece), and the fix (a new
 xyz on the main backbone). A drawing, not data. Colors: Okabe-Ito blue (the cell) and orange (the cut-off piece).
-Usage: wiki_cleave_figure.py"""
+Usage: wiki_split_figure.py"""
 import os
 
 import matplotlib
@@ -12,7 +12,7 @@ import numpy as np  # noqa: E402
 from faab.config import REPO  # noqa: E402
 
 BLUE, ORANGE, INK, MUTED = "#0072B2", "#E69F00", "#1f2328", "#59636e"
-OUT = os.path.join(REPO, "docs", "wiki", "images", "point-after-cleave.png")
+OUT = os.path.join(REPO, "docs", "wiki", "images", "point-after-split.png")
 
 
 def curve(p0, p1, p2, n=60):
@@ -24,7 +24,7 @@ def curve(p0, p1, p2, n=60):
 BACKBONE = curve((1.0, 0.6), (1.5, 3.0), (1.0, 5.4))
 TWIGS = [curve((1.22, 4.2), (0.6, 4.6), (0.2, 4.5)), curve((1.24, 4.6), (1.9, 5.0), (2.3, 4.8)),
          curve((1.2, 1.6), (0.7, 1.5), (0.3, 1.9)), curve((1.12, 5.0), (0.8, 5.5), (0.5, 5.6))]
-SIDE = curve((1.27, 3.0), (2.4, 3.3), (3.3, 2.7))            # the side branch that is cleaved off
+SIDE = curve((1.27, 3.0), (2.4, 3.3), (3.3, 2.7))            # the side branch that is split off
 SIDE_TWIGS = [curve((2.5, 3.05), (2.7, 3.7), (3.1, 3.8)), curve((2.9, 2.9), (3.1, 2.3), (3.5, 2.2))]
 OLD, NEW = SIDE[34], BACKBONE[20]
 
@@ -43,7 +43,7 @@ def draw(ax, cut, point, title, line):
     if cut:
         g = SIDE[5]
         ax.plot([g[0] - 0.12, g[0] + 0.12], [g[1] + 0.3, g[1] - 0.3], color=INK, lw=1.6, ls=(0, (3, 2)))
-        ax.text(g[0] + 0.02, g[1] + 0.42, "cut", color=INK, fontsize=10, ha="center")
+        ax.text(g[0] + 0.02, g[1] + 0.42, "split", color=INK, fontsize=10, ha="center")
     ax.plot(*point, "o", ms=13, mfc="white", mec=INK, mew=2.2, zorder=5)
     ax.plot(*point, "o", ms=4, color=INK, zorder=6)
     ax.set_title(title, fontsize=13, color=INK, loc="left", pad=8, fontweight="bold")
@@ -56,8 +56,8 @@ def draw(ax, cut, point, title, line):
 
 def main():
     fig, axes = plt.subplots(1, 3, figsize=(11.5, 5.0), dpi=160)
-    draw(axes[0], False, OLD, "1. Before the cleave", "The xyz is on a side branch.\nThe row points at the cell.")
-    draw(axes[1], True, OLD, "2. After the cleave", "The side branch is cut off (orange).\nThe xyz went with it: the row now\npoints at the cut-off piece.")
+    draw(axes[0], False, OLD, "1. Before the split", "The xyz is on a side branch.\nThe row points at the cell.")
+    draw(axes[1], True, OLD, "2. After the split", "The side branch is split off (orange).\nThe xyz went with it: the row now\npoints at the split-off piece.")
     draw(axes[2], True, NEW, "3. Fixed", "A new xyz on the main backbone\nof the cell you kept (blue).")
     axes[0].annotate("xyz", OLD, (OLD[0] + 0.15, OLD[1] + 0.9), fontsize=11, color=INK, ha="center",
                      arrowprops=dict(arrowstyle="-", color=INK, lw=1, shrinkB=8))

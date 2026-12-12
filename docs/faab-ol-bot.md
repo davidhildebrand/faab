@@ -703,6 +703,16 @@ who sent `...`"), unless `owner_on_dms` is off.
 row. With `report both` the channel report @mentions nobody, because each person gets a DM as well. In a group DM
 (`owner_on_dms group`) the message @mentions the person it is for.
 
+**How-to links.** Under each section heading of a report or DM, the bot adds a link, "How to fix it, with an
+example", to that error's section of the wiki's Common errors page (source `docs/wiki/Common-errors.md`, published
+with `scripts/tools/wiki_publish.py`). Every check has a section there, named like the bot's heading. To point the
+links at another copy of the page, or to leave them out, add one of these lines to `~/.config/faab-ol-bot/env`:
+
+```text
+FAAB_OL_BOT_WIKI=https://example.org/your-copy-of-the-page
+FAAB_OL_BOT_WIKI=off
+```
+
 **Who it answers.** The owner always. Others only while `users` is on: the OL team (`teamOL: true` or `"partly"` in
 `people.json`, Part 6; without a roster, everyone in the workspace), or, with this line in
 `~/.config/faab-ol-bot/env`, only these members (comma-separated):

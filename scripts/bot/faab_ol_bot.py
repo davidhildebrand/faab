@@ -77,6 +77,8 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
                                   and who gets its output when they are off (FAAB_OL_BOT_ONLY, the earlier name, counts)
   FAAB_OL_BOT_ADMINS              optional member ids (comma-separated): with the 'users' switch on, only they are
                                   answered (not set: anyone in the workspace)
+  FAAB_OL_BOT_WIKI                optional: the address of the 'Common errors' wiki page that each section of a
+                                  message links to (default WIKI_ERRORS, the team OL page of the FAAB wiki); 'off' = no links
 Printed output is counts only (no names, no root ids).
 The owner's switches (state/settings.json, set by DM; David 2026-12-04: "an owner-configurable flag for
 whether sending output to other users and/or the channel should be on or off", replacing the solo mode of the same
@@ -212,7 +214,13 @@ HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "In
     "incomplete_label": "Incomplete SeaTable label (blank where the type's other rows are filled)",
 }
 assert set(HEADINGS) == set(TITLES)
-RENAMED = {"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
+# the wiki page with one section per heading above (an example line, what it means, how to fix it): its source is
+# docs/wiki/Common-errors.md, published by scripts/tools/wiki_publish.py. David 2026-12-12: "specific subsections for
+# issues the bot finds so it can send users example solutions when DMing about errors". A section's heading there is
+# the HEADINGS text, so its anchor is GitHub's slug of that text (help_url). FAAB_OL_BOT_WIKI overrides the page's
+# address; 'off' leaves the links out
+WIKI_ERRORS = "https://github.com/htem/faab/wiki/team-ol-common-errors"
+RENAMED ={"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
 
 
 LOADED = set()  # the keys load_config took from CONFIG (not from the environment)
@@ -759,11 +767,23 @@ def compose(issues, new_keys, source, when, all_=True, max_lines=40, people_map=
     return "\n".join(lines), details
 
 
+def help_url(k):
+    """the wiki section on check k (an example and the fix): WIKI_ERRORS (or FAAB_OL_BOT_WIKI) + the anchor GitHub
+    gives the section's heading, which is the HEADINGS text: lowercase, punctuation dropped except '-' and '_',
+    spaces -> '-'. '' when FAAB_OL_BOT_WIKI is 'off' or empty"""
+    base = os.environ.get("FAAB_OL_BOT_WIKI", WIKI_ERRORS).strip()
+    if not base or base.lower() == "off":
+        return ""
+    return f"{base}#" + re.sub(r"[^\w\- ]", "", HEADINGS[k].lower()).replace(" ", "-")
+
+
 def section_head(k, n, n_new=0):
-    """a check's section heading in a message: a bar, its name in bold, the counts, and its explanation in italics on
-    the next line"""
+    """a check's section heading in a message: a bar, its name in bold, the counts, its explanation in italics on
+    the next line, and a link to its wiki section (an example and the fix) on the line after"""
     expl = TITLES[k][:1].upper() + TITLES[k][1:]
-    return f"*▌{HEADINGS[k]}*  ·  {n} open" + (f", {n_new} new" if n_new else "") + f"\n_{expl}_"
+    url = help_url(k)
+    return (f"*▌{HEADINGS[k]}*  ·  {n} open" + (f", {n_new} new" if n_new else "") + f"\n_{expl}_"
+            + (f"\n<{url}|How to fix it, with an example>" if url else ""))
 
 
 def issue_line(i, new_keys):

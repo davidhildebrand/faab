@@ -13,13 +13,14 @@ This page collects resources, links, and working rules for the Female Adult *Aed
 | SeaTable Duplicates view | [Duplicates](https://flytable.mrc-lmb.cam.ac.uk/workspace/148/dtable/aedes/?tid=0000&vid=8yT4) |
 | Proofreading guide | [Proofreading guide](Proofreading-guide) |
 | SeaTable dos and don'ts | [SeaTable dos and don'ts](SeaTable-dos-and-donts) |
+| Common errors and troubleshooting | [Common errors](Common-errors) |
 | Proofreader's guide to neurons (in progress) | [Guide](https://docs.google.com/document/d/1xbFBlLT3rlvjgG52jCsPeI7adD_VoXARBuOPCJpX-S8/edit?usp=sharing) |
 | Dataset collaborators | [Aedes Users](https://docs.google.com/spreadsheets/d/1W0CLjIvgX9rl4ttqgjI3xr3zlL_hA86ZRW0-3-CGQTU/edit?usp=sharing) |
 
 ## Getting started
 
 1. Read the [Code of Conduct](https://github.com/htem/faab/wiki/Code-of-Conduct) and turn on Slack notifications for direct messages and mentions.
-2. If you have not proofread EM data before, complete the [FlyWire tutorial materials](https://github.com/jasper-tms/the-BANC-fly-connectome/wiki/Proofreading-training-materials) (courtesy of Jasper Phelps) and practice merging, finding paths, and cleaving in the FlyWire sandbox.
+2. If you have not proofread EM data before, complete the [FlyWire tutorial materials](https://github.com/jasper-tms/the-BANC-fly-connectome/wiki/Proofreading-training-materials) (courtesy of Jasper Phelps) and practice merging, finding paths, and splitting in the FlyWire sandbox.
 3. Ask for an interview to assess your readiness for the Aedes dataset: David Hildebrand (optic lobe collaborators), or Farzaan or Mohd Freezly (Freeze), on Slack.
 4. Once you have passed the interview, ask Wei Lee for editing access to the production instance.
 5. For SeaTable access, contact Greg Jefferis. Read the [SeaTable](#seatable) section below before you make any edit there, including changes to a view.
@@ -58,9 +59,9 @@ We use Neuroglancer (Spelunker) to view and proofread the neurons in this datase
 ### Proofreading functions
 
 - **Merge** pieces of the same neuron: press `m` to bring up the merge tool (lower left). Control-click in the 2D view to add one point in each of the two pieces, then select "submit". You can queue several merges before submitting.
-- **Cleave** a merge error: press `c` to bring up the cleave tool. Control-click in the 2D or 3D view to add several points on one side of the split (one per supervoxel), press `g` to swap colors, and add several points on the other side. Then select "submit".
+- **Split** a merge error: press `c` to bring up the split tool. Control-click in the 2D or 3D view to add several points on one side of the split (one per supervoxel), press `g` to swap colors, and add several points on the other side. Then select "submit".
 - **Find** the likely site of a merge error: press `f` to bring up "find path". Control-click in the 3D view on two points that you believe belong to different neurons, then select "submit" to see the path that connects them.
-- **Regenerate** an edited neuron: after merges or cleaves, control-shift-click to refresh the neuron's mesh.
+- **Regenerate** an edited neuron: after merges or splits, control-shift-click to refresh the neuron's mesh.
 
 ### Aedes symmetric space
 
@@ -76,7 +77,7 @@ Proofreading is a skill, and mastery takes time. As the Code of Conduct says, fo
 
 If an orphan fragment can easily be merged into a glial cell (particularly one with a soma), merge it and add the glial cell to SeaTable with superclass "glia": this lets us exclude these synapses from some analyses and helps future studies of glia. See the [Proofreading guide](Proofreading-guide).
 
-If you edit a neuron that belongs to another group's proofreading project (for example, by cleaving a false merge with your own neuron), add your initials to its proofreader column and send the relevant person(s) a Slack message.
+If you edit a neuron that belongs to another group's proofreading project (for example, by splitting a false merge with your own neuron), add your initials to its proofreader column and send the relevant person(s) a Slack message.
 
 ## SeaTable
 
@@ -113,19 +114,21 @@ Every new row should have:
 - **side**
 - **superclass**
 - **status**
-- **annotator** (your initials), and **proofreader** as well if you also merged or cleaved the neuron.
+- **annotator** (your initials), and **proofreader** as well if you also merged or split the neuron.
 
 SeaTable and the update scripts then fill in supervoxel_id (from point_xyz), root_id (from supervoxel_id), and serial_id.
 
 ### Choosing point_xyz
 
-point_xyz is the cell's anchor: supervoxel_id and root_id are derived from it, so a point that misses the cell attaches the row to the wrong neuron, and a point on unsegmented tissue attaches it to no neuron at all.
+point_xyz is the cell's anchor. The automatic updates follow the point, not the root_id: a root_id changes every time the neuron is merged or split, and supervoxel_id and root_id are read again from point_xyz. A point that misses the cell therefore attaches the row to the wrong neuron, and a point on unsegmented tissue attaches it to no neuron at all.
 
-1. Choose a point on the main backbone, in a large profile (near the branch that leads to the soma tract, if known).
-2. Put it in **clear cytoplasm**: away from mitochondria, vesicle clusters, membranes, and the soma. Mitochondria are often left out of the neuron's segmentation, so a point on one maps to segment 0, and SeaTable then cannot fill in supervoxel_id or root_id (both stay 0).
-3. Pick it in a 2D slice panel, not in the 3D view: a click on the 3D mesh surface can land on a neighboring speck.
+**Set the point when you start proofreading a neuron,** on its primary neurite, so that later merges and splits are unlikely to take it off the neuron. Alternatively, check the point after every merge or split.
+
+1. Choose a point on the main backbone, in a large profile (the primary neurite, near the branch that leads to the soma tract, if known).
+2. Put it in **clear cytoplasm**: not on a mitochondrion, a vesicle cluster, a synapse, a membrane edge, or the soma. Mitochondria are often left out of the neuron's segmentation, so a point on one maps to segment 0, and SeaTable then cannot fill in supervoxel_id or root_id (both stay 0).
+3. Pick it in a 2D panel (the EM data), not in the 3D view: a click on the 3D mesh surface can land on a neighboring speck.
 4. Right-click inside the cell's profile in the 2D panel to move the position there.
-5. Before you save, click at that spot and check that your neuron gets selected. Hovering shows the segment ID, which should be the cell's root_id.
+5. Before you save, double-check the point: clicking at that spot should select or deselect your neuron. Hovering shows the segment ID, which should be the cell's root_id.
 6. Copy the position: click the copy button (two overlapping squares) just to the right of the x, y, z readout at the top left. That puts the coordinates (in voxels) on your clipboard. Paste them into point_xyz.
 
 ![A good point_xyz: the crosshair sits in clear cytoplasm of a large backbone profile (blue). Hovering there shows the neuron's ID in the layer bar (boxed: supervoxel → root_id, then its SeaTable label), and the readout at the top left (boxed) gives the position to copy](images/point-good.png)
@@ -138,7 +141,7 @@ point_xyz is the cell's anchor: supervoxel_id and root_id are derived from it, s
 
 The **bad supervoxel** view in SeaTable lists every row whose point maps to no segment. Check it now and then.
 
-**After you cleave a neuron, check its point.** A cleave cuts one object into two, and point_xyz stays where it was. If the point was on the part you cut away, the row now follows that part and not your neuron. Click at the point after the cleave, and if something else gets selected, choose a new point on the main backbone of the neuron you kept. The Proofreading guide has an example: [After a cleave, check the xyz](Proofreading-guide#after-a-cleave-check-the-xyz).
+**After you split a neuron, check its point.** A split cuts one object into two, and point_xyz stays where it was. If the point was on the part you split off, the row now follows that part and not your neuron. Click at the point after the split, and if something else gets selected, choose a new point on the main backbone of the neuron you kept. The Proofreading guide has an example: [After a split, check the xyz](Proofreading-guide#after-a-split-check-the-xyz).
 
 [aedes_key_point()](https://flyconnectome.github.io/aedes/reference/aedes_key_point.html) chooses good points automatically and is wrapped by [aedes_add_neurons()](https://flyconnectome.github.io/aedes/reference/aedes_add_neurons.html).
 
@@ -146,7 +149,7 @@ The **bad supervoxel** view in SeaTable lists every row whose point maps to no s
 
 - In general, contact the person who added or annotated a neuron before you change or add to their annotations.
 - It is fine to edit without asking if you are the expert for that neuron's type or population and the other user worked on it incidentally (for example, while seeding a tract), or if you have found a feature with high confidence that clearly changes the annotation.
-- Either way, add your initials to the annotator column. If you merged or cleaved the neuron, add your initials to the proofreader column.
+- Either way, add your initials to the annotator column. If you merged or split the neuron, add your initials to the proofreader column.
 - Working groups may ask for specific neurons or populations to be protected from changes by other users when they begin manuscript preparation.
 
 ### Duplicates
@@ -163,7 +166,7 @@ Each reconstructed neuron should occupy one row. Before adding a new row, check 
 | to_review | the default, before proofreading |
 | adequate | proofread to a usable standard |
 | needs_extending | the neuron needs extending |
-| merge_error | the neuron needs a cleave |
+| merge_error | the neuron needs a split |
 | complete | only for neurons judged entirely finished |
 | duplicate | a repeated row (ignore it) |
 
@@ -189,7 +192,7 @@ Each reconstructed neuron should occupy one row. Before adding a new row, check 
 | notes | comments from annotators and proofreaders: prefix with your initials and separate entries with semicolons |
 | annotator | who labeled and annotated the neuron (if you did both this and the proofreading, put your initials in both columns) |
 | status | proofreading status (see [Statuses](#statuses)) |
-| proofreader | who merged or cleaved the neuron in Neuroglancer (not who annotated it) |
+| proofreader | who merged or split the neuron in Neuroglancer (not who annotated it) |
 | soma_xyz | soma coordinates, when the soma cannot be connected |
 | birthtime | "early" (larger soma, more elaborate, likely unique per side) or "late" (likely one of a population of similar neurons) |
 | nerve | nerve through which a sensory neuron enters or an efferent / motor neuron exits |
