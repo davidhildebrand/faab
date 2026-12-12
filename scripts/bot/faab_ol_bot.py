@@ -56,7 +56,10 @@ next to the code, ~/faab-ol-bot/state on the Ubuntu machine (FAAB_OL_BOT_HOME ov
 last_run.txt, serve.log + logs/, reports/, activity/, cache/. Before 2026-12-04 it was tmp/faab_ol_bot (move it: see
 the guide).
 Every report lists every open issue, every day, until it is resolved (David 2026-12-05: "it should report any existing
-issues until they are resolved"); a day with none posts an all-clear. state.json keeps the last report's issues, so the
+issues until they are resolved"); a day with none posts an all-clear. The DMs to people are gentler (David 2026-12-12:
+"once an error has been DM'd to a user, give them 2-3 days to fix it before repeating the issue in a DM"): a person
+gets a new issue at the next check, and an issue they already got only again after 'dm_repeat' days (the start: 3;
+state.json keeps who got what when, for open issues only); a day with nothing new or due sends them no DM. state.json keeps the last report's issues, so the
 new ones are marked *new* (and listed first) and the summary counts those resolved since; an issue that was fixed and
 comes back is new again. --no-state neither reads nor writes the state (for test runs); --all is accepted, no effect.
 Output: reports/<stamp>_message.md (the Slack text) and <stamp>_issues.tsv. With --post: the summary goes to
@@ -101,7 +104,7 @@ Listener (--listen with --serve; David 2026-12-04): Socket Mode, so no open port
 @mentions and /faab-ol. Commands: check (every open issue now, new = not in the last daily post; at most once per 10
 minutes; the daily post's memory is not changed), cell ROOT_ID (the sheet's rows of one cell, also rows whose xyz is
 on it now: one CAVE call, >= 10 s apart), status, checks, settings, help; the owner only: off NAME / on NAME (a check),
-channel on|off, users on|off, report channel|dms|both, owner_on_dms copy|group|off. Answers always go by direct message,
+channel on|off, users on|off, report channel|dms|both, owner_on_dms copy|group|off, dm_repeat N. Answers always go by direct message,
 never into a channel, and an answer to anyone but the owner is copied to the owner (not with 'owner_on_dms' off); a greeting gets a hello and the list; whoever the bot does not
 answer now (may_use) gets no answer at all. Needs the slack_sdk package (pip install -e 'faab[bot]').
 Persistent mode (--serve, David 2026-11-15: run inside screen / tmux on the Ubuntu machine, like banc-bot): the process
@@ -426,6 +429,8 @@ def settings_path():
 
 OWNER_ON_DMS = ("copy", "group", "off")
 REPORT = ("channel", "dms", "both")
+DM_REPEAT = 3  # days before an issue already sent to a person by DM is sent to them again (the 'dm_repeat' switch)
+DM_REPEAT_MAX = 30
 
 
 def settings():
@@ -443,15 +448,22 @@ def settings():
                   be included on those DMs initially, so let's make an option"): 'copy' (the start: the person gets a
                   1:1 DM, the owner a copy), 'group' (the daily DM goes to a group DM of the person, the owner and the
                   bot, with the person @mentioned) or 'off' (1:1 DMs, no copies)
+      dm_repeat   days before an issue a person already got by DM is sent to them again (David 2026-12-12: "once an
+                  error has been DM'd to a user, give them 2-3 days to fix it before repeating the issue in a DM");
+                  the start is DM_REPEAT, 1 = every day (as before). New issues always go out at the next check, and
+                  the owner's / channel report still lists everything every day
       checks_off  {check: {'since', 'by'}}: checks left out of every report
-      since       {'channel' / 'users' / 'report' / 'owner_on_dms': when last switched}
+      since       {'channel' / 'users' / 'report' / 'owner_on_dms' / 'dm_repeat': when last switched}
     Both output switches are off until the owner turns them on."""
     p = settings_path()
     d = json.load(open(p)) if os.path.exists(p) else {}
     off = {RENAMED.get(k, k): v for k, v in (d.get("checks_off") or {}).items()}  # a renamed check stays off
+    rep = d.get("dm_repeat")
     return {"channel": bool(d.get("channel")), "users": bool(d.get("users")),
             "report": d.get("report") if d.get("report") in REPORT else "channel",
             "owner_on_dms": d.get("owner_on_dms") if d.get("owner_on_dms") in OWNER_ON_DMS else "copy",
+            "dm_repeat": rep if isinstance(rep, int) and not isinstance(rep, bool) and 1 <= rep <= DM_REPEAT_MAX
+            else DM_REPEAT,
             "checks_off": {k: v for k, v in off.items() if k in TITLES}, "since": d.get("since") or {}}
 
 
@@ -810,16 +822,21 @@ def dm_groups(issues, people_map):
     return out
 
 
-def person_dm(label, items, new_keys, source, when, max_lines=40, member=None):
+def person_dm(label, items, new_keys, source, when, max_lines=40, member=None, held=0, repeat_days=1):
     """one person's daily DM as Slack messages (each <= ~3500 characters): a hello naming the count, their issues by
     check (new first, marked), and how to look a cell up. A 1:1 DM has no @mentions (Slack notifies the person of a
     DM anyway); with `member` (their member id: the message goes to a group DM with the owner in it) the hello
-    @mentions them, so it is plain whom the list is for, and the last line says the owner reads along"""
+    @mentions them, so it is plain whom the list is for, and the last line says the owner reads along. `held` = how
+    many more of their open issues are left out today because they were sent less than `repeat_days` days ago
+    (send_dms); the hello and the last line say so"""
     first = f"<@{member}>" if member else label.split()[0] if label else "there"
     n_new = sum(1 for i in items if i["key"] in new_keys)
+    n_all = len(items) + held
     head = (f"Hi {first}, today's check of the OL targets sheet ({source}, {when:%Y-%m-%d %H:%M} UTC) lists "
-            f"{len(items)} open issue{'s' if len(items) != 1 else ''} on rows with your name"
-            + (f", {n_new} of them new" if n_new else "") + ":")
+            f"{n_all} open issue{'s' if n_all != 1 else ''} on rows with your name"
+            + ((f". Here {'are' if len(items) != 1 else 'is'} the {len(items)} that {'are' if len(items) != 1 else 'is'} "
+                "new or due for a reminder" + (f" ({n_new} new)" if n_new else "")) if held
+               else (f", {n_new} of them new" if n_new else "")) + ":")
     blocks = []
     for k in TITLES:
         sel = sorted((i for i in items if i["check"] == k), key=lambda i: (i["key"] not in new_keys, i["tab"], i["text"]))
@@ -828,7 +845,11 @@ def person_dm(label, items, new_keys, source, when, max_lines=40, member=None):
             blocks.append("\n".join([section_head(k, len(sel), n_new_k)]
                                     + [issue_line(i, new_keys) for i in sel[:max_lines]]
                                     + ([f"• … and {len(sel) - max_lines} more"] if len(sel) > max_lines else [])))
-    foot = ("Each issue is listed every day until it is fixed on the sheet (or in SeaTable). "
+    foot = (("Each issue is listed every day until it is fixed on the sheet (or in SeaTable). " if repeat_days <= 1
+             else f"An issue that stays open comes back every {repeat_days} days until it is fixed on the sheet (or in "
+                  "SeaTable). ")
+            + (f"The other {held} {'were' if held != 1 else 'was'} sent to you in the last {repeat_days} days and "
+               f"{'are' if held != 1 else 'is'} still open. " if held else "")
             + (f"<@{owner()}> is in this conversation too, so questions can go here. For a cell's rows, send me "
                "`cell ROOT_ID` in a direct message, or `help`." if member and owner()
                else "Send me `cell ROOT_ID` for a cell's rows, or `help`."))
@@ -844,7 +865,8 @@ def person_dm(label, items, new_keys, source, when, max_lines=40, member=None):
     return msgs + [cur]
 
 
-def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_lines=40, pause=1.0, mode="copy"):
+def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_lines=40, pause=1.0, mode="copy",
+             dm_log=None, repeat_days=1):
     """'report dms' / 'report both': each OL team member's issues to them by DM (users_on). `top` = the message in
     the owner's DM whose thread takes the copies and notes: the owner's report ('dms'), or a short message that says
     the report is in the channel ('both'). `mode` = the owner's 'owner_on_dms'
@@ -853,10 +875,25 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
     "I want the owner to be included on those DMs initially"), the person @mentioned, no copy; when Slack does not
     open the group DM, the 1:1 DM and a copy that says why; 'off' = a 1:1 DM, no copy. The thread always names who
     was written to, and shows every DM that was not sent. With 'users' off nothing goes to anyone and the thread gets
-    previews. One message a second. Returns (people sent to, previews, failed)"""
+    previews. One message a second. Returns (people sent to, previews, failed).
+    Repeats (David 2026-12-12: "once an error has been DM'd to a user, give them 2-3 days to fix it before repeating
+    the issue in a DM"): `dm_log` = {member id: {issue key: 'YYYY-MM-DD' it was last sent to them}} (state.json;
+    None = no memory, everything is sent) and `repeat_days` = the owner's 'dm_repeat'. A person's DM holds the issues
+    never sent to them and those last sent >= repeat_days days ago; the rest are counted in its last line. Nothing
+    due = no DM that day, and the owner's thread names who was skipped. dm_log is updated for every DM that went out
+    (not for previews or failures)"""
     import time
     sent = previews = failed = 0
     quiet = []  # sent, and no copy is due: the owner is in the conversation ('group') or wants none ('off')
+    waiting = []  # nothing new and nothing due for a reminder: no DM today
+    today = when.date()
+
+    def due_held(member, items):
+        log = (dm_log or {}).get(member, {})
+        if dm_log is None or repeat_days <= 1:
+            return items, []
+        fresh = lambda i: i["key"] in log and (today - datetime.date.fromisoformat(log[i["key"]])).days < repeat_days
+        return [i for i in items if not fresh(i)], [i for i in items if fresh(i)]
 
     def note(text):
         try:
@@ -869,6 +906,10 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
     n_group, refused = 0, {}  # 'group': how many went to a group DM, and Slack's reasons for the ones that did not
     for member, g in sorted(dm_groups(issues, people_map).items(), key=lambda kv: kv[1]["label"].lower()):
         to, why = member, ""
+        due, held = due_held(member, g["items"])
+        if not due:
+            waiting.append(f"{g['label']} ({len(held)} open)")
+            continue
         if users_on and mode == "group":
             try:
                 to = group_dm(member)
@@ -877,7 +918,8 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
                 why = f" (1:1, because the group DM could not be opened: {e})"
                 refused[str(e)] = refused.get(str(e), 0) + 1
         grouped = to != member
-        msgs = person_dm(g["label"], g["items"], new_keys, source, when, max_lines, member=member if grouped else None)
+        msgs = person_dm(g["label"], due, new_keys, source, when, max_lines, member=member if grouped else None,
+                         held=len(held), repeat_days=repeat_days)
         how = "sent"
         if users_on:
             try:
@@ -885,6 +927,8 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
                     slack("chat.postMessage", channel=to, text=m, unfurl_links=False, unfurl_media=False)
                     time.sleep(pause)
                 sent += 1
+                if dm_log is not None:
+                    dm_log.setdefault(member, {}).update({i["key"]: today.isoformat() for i in due})
             except SlackError as e:
                 how, failed = f"NOT sent ({e})", failed + 1
         else:
@@ -898,6 +942,10 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
     if quiet:
         note(("Sent in a group DM with you in it: " if mode == "group"
               else "Sent by DM, with no copy here (`owner_on_dms off`): ") + ", ".join(quiet) + ".")
+    if waiting:
+        note(f"No DM today (nothing new, and their open issues were sent less than {repeat_days} days ago; "
+             "`dm_repeat` sets the days): " + ", ".join(waiting) + ".")
+        print(f"dm_repeat {repeat_days}: no DM to {len(waiting)} of the people named (nothing new or due)")
     if users_on and mode == "group":
         # 2026-12-11: the log said 'DMs to 17 people' whether they went to group DMs or fell back to 1:1, and the
         # reason was only inside the thread. Say it in the log (Slack's error text only), and to the owner in a
@@ -1132,6 +1180,8 @@ HELP = ("*faab-ol-bot* reads the FAAB optic-lobe tracking sheet; it never edits 
         "says, and the DMs)\n"
         "• `owner_on_dms copy` / `group` / `off`: the owner gets a copy of every DM the bot sends someone, or the "
         "daily DMs go to a group DM with the owner in it, or neither\n"
+        "• `dm_repeat N`: an issue a person already got by DM is sent to them again after N days if it is still open "
+        "(1 = every day)\n"
         "• `help`: this list")
 OWNER_ON_DMS_TEXT = {
     "copy": "each person gets a 1:1 DM, and the owner a copy (daily DMs in the thread under the owner's report, "
@@ -1160,7 +1210,34 @@ def settings_text():
                if st["report"] in ("dms", "both") else "the daily report goes where `channel` says") + "\n"
             + "• `owner_on_dms` *" + st["owner_on_dms"] + "*" + since("owner_on_dms") + ": "
             + OWNER_ON_DMS_TEXT[st["owner_on_dms"]] + "\n"
+            + "• `dm_repeat` *" + str(st["dm_repeat"]) + "*" + since("dm_repeat") + ": " + dm_repeat_text(st["dm_repeat"])
+            + "\n"
             + "• checks off: " + (", ".join(f"`{k}`" for k in off) if off else "none"))
+
+
+def dm_repeat_text(n):
+    return ("a person's daily DM lists every open issue on their rows, every day" if n <= 1 else
+            f"an issue a person already got by DM is sent to them again after {n} days if it is still open; new issues "
+            "go out at the next check, and a day with nothing new or due sends that person no DM (the owner's report "
+            "still lists everything every day)")
+
+
+def switch_dm_repeat(user, arg, now):
+    """'dm_repeat N' from the listener: (answer text, changed); only owner() may. N = days before an issue already
+    sent to a person by DM is sent to them again (1 = every day)"""
+    if not owner() or user != owner():
+        return "Only the bot's owner can change where the bot's output goes.", False
+    st = settings()
+    if not (arg or "").isdigit() or not 1 <= int(arg) <= DM_REPEAT_MAX:
+        return (f"Say `dm_repeat N` with N from 1 to {DM_REPEAT_MAX}: the days before an issue a person already got by "
+                f"DM is sent to them again (1 = every day). It is `{st['dm_repeat']}` now."), False
+    n = int(arg)
+    if st["dm_repeat"] == n:
+        return f"`dm_repeat` is already `{n}`.\n" + settings_text(), False
+    st["dm_repeat"] = n
+    st["since"]["dm_repeat"] = f"{now:%Y-%m-%d %H:%M} UTC"
+    save_settings(st)
+    return f"`dm_repeat`: `{n}` from the next check on.\n" + settings_text(), True
 
 
 def switch_output(user, what, state, now):
@@ -1291,6 +1368,8 @@ def parse_command(text):
         return words[0], words[1]
     if words[0] == "report":
         return "report", (words[1] if len(words) > 1 else "")
+    if words[0] in ("dm_repeat", "dm-repeat", "repeat", "remind") or words[:2] == ["dm", "repeat"]:
+        return "dm_repeat", (words[-1] if words[-1].isdigit() else "")  # 'dm_repeat 3', 'dm repeat 3', 'repeat 3'
     if words[0] in ("owner", "owner-on-dms", "owner_on_dms"):  # also 'owner on dms group', 'owner dms off', 'owner copy'
         return "owner_on_dms", (words[-1] if len(words) > 1 and words[-1] not in ("dms", "dm") else "")
     if words[0].strip("!.,") in GREETINGS:
@@ -1569,6 +1648,10 @@ def serve(a):
                 answer, changed = switch_owner_on_dms(user, arg, utcnow())
                 log(f"listener: owner_on_dms {arg}" + ("" if changed else " not done"))
                 say(where, answer)
+            elif cmd == "dm_repeat":
+                answer, changed = switch_dm_repeat(user, arg, utcnow())
+                log(f"listener: dm_repeat {arg}" + ("" if changed else " not done"))
+                say(where, answer)
             elif cmd == "hello":
                 say(where, "Hi! " + HELP)
             elif cmd == "thanks":
@@ -1721,7 +1804,11 @@ def main():
     notes = []
     off = checks_off()
     issues = [i for i in check(rows, notes, off) if i["check"] not in off]  # off: not reported, not remembered
-    seen = set() if a.no_state or not os.path.exists(state_path()) else set(json.load(open(state_path()))["open"])
+    state = {} if a.no_state or not os.path.exists(state_path()) else json.load(open(state_path()))
+    seen = set(state.get("open", []))
+    # who got which issue by DM, and when: {member id: {issue key: 'YYYY-MM-DD'}}; None (--no-state) = no memory, so
+    # every DM lists everything. Only a real post writes it back (below)
+    dm_log = None if a.no_state else {m: dict(v) for m, v in (state.get("dm") or {}).items()}
     first = not a.no_state and not os.path.exists(state_path())
     keys = {i["key"] for i in issues}
     new_keys = keys if (first or a.no_state) else keys - seen
@@ -1760,7 +1847,8 @@ def main():
         except SlackError as e:
             sys.exit(str(e))
         n_sent, n_prev, n_fail = send_dms(issues, new_keys, source, when, top, st["users"], roster or {},
-                                          max_lines=a.max_lines, mode=st["owner_on_dms"]) if roster else (0, 0, 0)
+                                          max_lines=a.max_lines, mode=st["owner_on_dms"], dm_log=dm_log,
+                                          repeat_days=st["dm_repeat"]) if roster else (0, 0, 0)
         print(f"posted to Slack (report by DM): the full report to the owner; DMs to {n_sent} people, "
               f"{n_prev} previews, {n_fail} failed")
     elif a.post:  # every check posts (David 2026-12-05): the open issues until they are resolved, else an all-clear
@@ -1787,7 +1875,8 @@ def main():
                 print(f"report both: the channel report was posted, the DMs were NOT sent: {e}")
             else:
                 n_sent, n_prev, n_fail = send_dms(issues, new_keys, source, when, top, st["users"], roster,
-                                                  max_lines=a.max_lines, mode=st["owner_on_dms"])
+                                                  max_lines=a.max_lines, mode=st["owner_on_dms"], dm_log=dm_log,
+                                                  repeat_days=st["dm_repeat"])
                 print(f"posted to Slack (report both, the DMs): DMs to {n_sent} people, {n_prev} previews, "
                       f"{n_fail} failed")
         elif both:
@@ -1809,7 +1898,10 @@ def main():
                 except SlackError as e:
                     print(f"report both: the note to the owner was not sent: {e}")
     if not a.no_state and a.post:  # only a real post moves the 'already reported' line; dry runs leave it
-        json.dump({"updated": f"{when:%Y-%m-%d %H:%M} UTC", "open": sorted(keys)}, open(state_path(), "w"), indent=1)
+        # the DM memory keeps open issues only: one that was fixed and comes back is new again, and goes out at once
+        dm = {m: {k: d for k, d in v.items() if k in keys} for m, v in (dm_log or {}).items()}
+        json.dump({"updated": f"{when:%Y-%m-%d %H:%M} UTC", "open": sorted(keys),
+                   "dm": {m: v for m, v in dm.items() if v}}, open(state_path(), "w"), indent=1)
         print(f"state: {len(keys)} open issues remembered in {state_path()}")
 
 

@@ -26,6 +26,12 @@ Every report lists every open issue, every day, until it is resolved; a day with
 remembers the last report's issues (`state/state.json`, see "Where the bot keeps things" below), so issues that are new
 since then are marked *new* and listed first, and the summary counts those resolved since the last report.
 
+The DMs to people (`report dms` or `report both`, Part 6) repeat less often than the report. A person gets a new issue
+at the next check. An issue they already got is sent to them again only after `dm_repeat` days (3 at the start) if it
+is still open, and a day with nothing new or due sends that person no DM. The DM's last line says how many more of
+their issues are still open, and the owner's thread names who got no DM that day. `state.json` also keeps who got
+which issue when, for open issues only, so an issue that is fixed and comes back counts as new.
+
 **How it runs.** Like banc-bot, it is a program that stays running inside `tmux` (or `screen`) on an always-on Ubuntu
 machine. Once a day it reads the live sheet, runs the checks, and posts. It needs outgoing internet access only; no
 ports have to be opened.
@@ -636,7 +642,7 @@ next to the code, `~/faab-ol-bot/state`:
 
 | in `~/faab-ol-bot/state` | what it is |
 |---|---|
-| `settings.json` | the owner's switches: `channel`, `users`, `report`, `owner_on_dms`, and the checks turned off (Part 8) |
+| `settings.json` | the owner's switches: `channel`, `users`, `report`, `owner_on_dms`, `dm_repeat`, and the checks turned off (Part 8) |
 | `state.json` | the last report's issues, so new ones can be marked and resolved ones counted |
 | `last_run.txt` | the day of the last daily check, so a restart does not post twice |
 | `serve.log`, `logs/` | today's log, and one file per earlier day |
@@ -678,7 +684,7 @@ Send the bot a direct message (or type `/faab-ol ...` anywhere, or @mention it):
 | `check` | checks the live sheet now and lists every open issue; "new" means not in the last daily post. At most once every 10 minutes, and not while another check runs. It does not change what the daily post remembers |
 | `cell 648518347606609544` (or just the id, or the id and `?`) | that cell's rows on the live sheet: rows whose root id is this id, and rows whose xyz is on this cell now (as the daily messages name cells, so stale sheet ids are found too). One CAVE call per lookup, at least 10 seconds apart |
 | `status` | when the sheet was last checked, when it is checked next, whether a check is running, and the settings |
-| `settings` | the output switches (`channel`, `users`, `report`, `owner_on_dms`) and which checks are turned off |
+| `settings` | the output switches (`channel`, `users`, `report`, `owner_on_dms`, `dm_repeat`) and which checks are turned off |
 | `checks` | the numbered list of checks, each with its name (e.g. `types_not_in_seatable`) and whether it is on or off |
 | `help` | the list of commands (a greeting such as `hi` gets a hello and the list) |
 
@@ -691,6 +697,7 @@ Only the owner (`FAAB_OL_BOT_OWNER`, Part 2) can change the switches; anyone els
 | `users on`, `users off` | on: the bot answers other people (only the members in `FAAB_OL_BOT_ADMINS` when that line is set), with a copy of each answer to the owner, and @mentions proofreaders in reports or DMs them (`report dms` or `report both`, Part 6). Off (the start): it writes to the owner only |
 | `report channel`, `report dms`, `report both` | channel (the start): the daily report goes where `channel` says, with proofreaders @mentioned while `users` is on. dms: the full report goes to the owner, and each OL team member (`teamOL` true or `"partly"`, with a Slack member id) gets the issues on rows with their name by DM, once a day until they are fixed. How the owner is included on these DMs is the next switch (the start: a copy of every such DM in the thread under the owner's report). People outside the team are never messaged; their issues stay in the owner's report. While `users` is off nothing goes to them: the thread shows a preview of each DM instead, so you can check the DMs before turning `users` on. A DM Slack refuses (some workspaces of other organizations in a shared channel do not take DMs from another organization's app) is marked "NOT sent" with Slack's reason in its copy. both: the daily report goes where `channel` says, as in channel, and each OL team member also gets their DM, as in dms. Nobody is @mentioned in the channel report then, since the DM already notifies them. The copies of the DMs (or the line naming who was written to, or the previews while `users` is off) go into a thread in the owner's direct messages, under a short message that points to the channel, never into the channel. When the rows name people and the roster cannot reach anyone (no roster on the bot's machine, or no OL team member with a Slack member id in it), the owner gets one line that says why. With `channel` off, both is the same as dms |
 | `owner_on_dms copy`, `owner_on_dms group`, `owner_on_dms off` | how the owner is included on the DMs the bot sends other people. copy (the start): each person gets a 1:1 DM, and the owner a copy (daily DMs in the thread under the owner's report, answers to commands in the owner's DM). group: each person's daily DM goes to a group DM of that person, the owner, and the bot, so the owner sees the replies and can answer there; the message @mentions the person, and the owner's thread names who was written to. Needs the `mpim:write` scope (Part 2; reinstall the app once after adding it). Where Slack does not open a group DM (the scope is missing, or the person's organization does not allow it), that person gets the 1:1 DM and the owner a copy that says why. Answers to commands stay 1:1, with a copy to the owner. The bot does not read what people write in a group DM unless they @mention it, and it answers by 1:1 DM. off: 1:1 DMs and no copies; the owner's thread still names who was written to and shows any DM that was not sent |
+| `dm_repeat N` (N from 1 to 30) | how many days pass before an issue a person already got by DM is sent to them again, if it is still open. 3 at the start. New issues always go out at the next check, a day with nothing new or due sends that person no DM, and the owner's thread names who got none. 1 = every open issue every day. The owner's and the channel's report are not affected: they list everything every day |
 | `off NAME`, `on NAME` | turn a check off or back on, by its name (underscores or hyphens: `off types-not-in-seatable`), its number from `checks`, or a word only it has (`off types`). A check that is off is left out of every report (daily and on request) until it is turned on again; the summary says it is off, and its issues count as new when it is back |
 
 As in banc-bot, the answer comes in the same direct-message conversation, a long one in a thread under your message,

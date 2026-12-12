@@ -2,7 +2,7 @@
 
 ## Overview
 
-faab-ol-bot checks the optic lobe targets sheet once a day and tells each of us about the rows with our name that need a fix. Each heading under [Errors the bot reports](#errors-the-bot-reports) is one of its message headings, with an example line, what it means, and how to fix it. An issue is listed every day until it is fixed, so the quickest way to stop the messages is the fix.
+faab-ol-bot checks the optic lobe targets sheet once a day and tells each of us about the rows with our name that need a fix. Each heading under [Errors the bot reports](#errors-the-bot-reports) is one of its message headings, with an example line, what it means, and how to fix it. You get a new issue at the next daily check. If it is still open a few days later, the bot sends it again, and it keeps doing so until the issue is fixed.
 
 In the bot's lines, the first root_id is the row's cell, the tab name tells you where the row is, and the initials at the end are the row's proofreader. To see every row of a cell, send the bot `cell ROOT_ID` in a direct message.
 
@@ -185,15 +185,16 @@ The full steps, with screenshots, are in the [Proofreading guide](Proofreading-g
 
 1. Click the gear button ("Settings") at the far right of the top bar. The Settings panel opens on the left.
 2. Find the first two fields, **GPU memory limit** and **System memory limit**. The values are in bytes: 1000000000 is 1 GB.
-3. Click into GPU memory limit, replace the number with `5000000000` (5 GB), and press Enter.
-4. Do the same for System memory limit.
-5. Close the panel with the x at its top right. The EM panels and the 3D view should now load together.
+3. Double both. Click into GPU memory limit, type twice the number that is there (for example `2000000000` in place of `1000000000`), and press Enter. Do the same for System memory limit.
+4. Check whether the EM panels and the 3D view now load together.
+5. If not, double both limits again, and repeat until they do. Stop at the first values that work.
+6. Close the panel with the x at its top right.
 
-![The Settings panel in Neuroglancer. The gear button that opens it is at the far right of the top bar (circled). The first two fields are the GPU memory limit and the System memory limit, in bytes (boxed), here both set to 5000000000 (5 GB)](images/ng-memory-limits.png)
+![The Settings panel in Neuroglancer. The gear button that opens it is at the far right of the top bar (circled). The first two fields are the GPU memory limit and the System memory limit, in bytes (boxed), here each doubled once from where this link started: 2000000000 (2 GB) and 4000000000 (4 GB)](images/ng-memory-limits.png)
 
 Good to know:
 
-- 2 GB (`2000000000`) was already enough in the case that prompted this section. Don't go higher than your computer's memory allows.
+- One doubling was enough in the case that prompted this section. Don't go higher than your computer's memory allows.
 - The limits are saved with the link, not in your browser. A link from someone else, or one you saved earlier, opens with its own limits, so set them again there, or keep working from a link you saved after the change.
 - For a quick look at the EM without changing anything, switch the large neuron's visibility off while you read the EM, then switch it on again.
 
