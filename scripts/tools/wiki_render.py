@@ -100,8 +100,8 @@ def main():
         secs.append(f'<section class="page" id="page-{key}">{body}</section>')
         nav.append(f'<a href="#page-{key}">{html.escape(title)}</a>')
     doc = (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
-           f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>FAAB wiki preview</title>'
-           f'<style>{CSS}</style></head><body><header><span class="title">FAAB wiki (draft preview)</span>'
+           f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>FAAB OL wiki</title>'
+           f'<style>{CSS}</style></head><body><header><span class="title">FAAB OL wiki</span>'
            f'{"".join(nav)}</header><main><p class="stamp">Rendered {stamp} from faab/docs/wiki; '
            f'links between pages jump within this file.</p>{"".join(secs)}</main></body></html>')
     out = a.out or os.path.join(FIGURES, "wiki", f"{stamp}_wiki_preview.html")

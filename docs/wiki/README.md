@@ -138,6 +138,8 @@ point_xyz is the cell's anchor: supervoxel_id and root_id are derived from it, s
 
 The **bad supervoxel** view in SeaTable lists every row whose point maps to no segment. Check it now and then.
 
+**After you cleave a neuron, check its point.** A cleave cuts one object into two, and point_xyz stays where it was. If the point was on the part you cut away, the row now follows that part and not your neuron. Click at the point after the cleave, and if something else gets selected, choose a new point on the main backbone of the neuron you kept. The Proofreading guide has an example: [After a cleave, check the xyz](Proofreading-guide#after-a-cleave-check-the-xyz).
+
 [aedes_key_point()](https://flyconnectome.github.io/aedes/reference/aedes_key_point.html) chooses good points automatically and is wrapped by [aedes_add_neurons()](https://flyconnectome.github.io/aedes/reference/aedes_add_neurons.html).
 
 ### Changing someone else's entry

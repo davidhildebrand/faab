@@ -46,7 +46,22 @@ The xyz is the row's anchor. At each sheet update, root_id_curr is refreshed fro
 
 ![A bad point: on a mitochondrion inside the neuron. Hovering shows segment 0, so the row would attach to no neuron](images/point-mitochondrion.png)
 
-If the cell's ID changed, update the xyz. Don't type a new ID into root_id_curr.
+Root IDs change with every edit, and that alone is fine: the next update reads the cell's new ID from the xyz. Don't type a new ID into root_id_curr. The xyz only has to move when it is no longer on your cell.
+
+### After a cleave, check the xyz
+
+A cleave cuts one object into two, and the xyz stays where it was. If the xyz was on the part you cut away, the row now points at that part and not at your cell. faab-ol-bot reports this as "Incorrect `point_xyz` (location on different root_id)".
+
+![What a cleave can do to a row's point. Left: the xyz (ringed dot) was placed on a side branch. Middle: the side branch did not belong to the cell and was cleaved off (orange), and the xyz went with it, so the row now points at the cut-off piece. Right: the fix is a new xyz on the main backbone of the cell you kept (blue)](images/point-after-cleave.png)
+
+An example from December 2026: a row's xyz sat on a small piece that was then cleaved off. The cell itself kept 294 output synapses and 148 input synapses, and the cut-off piece had 1 of each. The xyz was on the cut-off piece, so the next sheet update would have attached the row, with its status and proofreader, to that small piece.
+
+What to do:
+
+1. Open the row's xyz in Neuroglancer and click there. If the segment that gets selected is not your cell, the point has to move.
+2. Select your cell (the part you kept) and choose a new point on it, following steps 1 to 5 above. Put it on the thick main branch, well away from the cut, where it is not likely to be cleaved off later.
+3. Paste the new position into xyz, and put your name and the date on the row. Leave root_id_curr alone: the next update fills it in from the new xyz.
+4. If the cell is in SeaTable, check its point_xyz the same way.
 
 When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "missing soma" note), update the row: change the xyz, delete the note that is no longer true, and put your name and the date in. The update scripts remove flags they can confirm are fixed, but they can't read your mind.
 

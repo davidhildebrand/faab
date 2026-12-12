@@ -12,6 +12,7 @@ We use SeaTable to annotate cell types and keep track of who is working on what.
 - **Check before you add.** Look up the cell's current root_id at its point in Neuroglancer, then search for it in SeaTable. Each neuron gets one row. See [Checking whether a cell is already in SeaTable](README#checking-whether-a-cell-is-already-in-seatable).
 - **Add new rows at the bottom of the unfiltered table,** with at least point_xyz, side, superclass, status, and your initials as annotator.
 - **Put point_xyz on the backbone, in clear cytoplasm:** a large profile, away from mitochondria, vesicle clusters, membranes, and the soma, picked in a 2D panel. Before you save, click there and check that your neuron gets selected. See [Choosing point_xyz](README#choosing-point_xyz).
+- **Check point_xyz after you cleave a neuron.** The point stays where it was, so if it was on the part you cut away, the row now follows that part. If so, move it onto the main backbone of the neuron you kept. See [After a cleave, check the xyz](Proofreading-guide#after-a-cleave-check-the-xyz).
 - **Sign your work in the right column.** annotator = who labeled the neuron, and proofreader = who merged or cleaved it. If you did both, put your initials in both. Start notes with your initials and separate entries with semicolons.
 - **Check the bad supervoxel view now and then.** It lists rows whose point maps to no segment (root_id and supervoxel_id 0), usually a point on a mitochondrion.
 - **Keep it small.** Work with about 5 rows or fewer at a time. If you need more than that, reach out.
