@@ -1,4 +1,4 @@
-# Team OL
+# Optic Lobe Team guides
 
 ## Overview
 
