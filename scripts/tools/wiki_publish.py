@@ -5,20 +5,27 @@ wiki pages go there, never the code. Writes files, never commits or pushes.
 A GitHub wiki is flat (no folders in its URLs), and it prints a page's file name as the page's title (dashes read
 as spaces) and lists every page by that name in the sidebar; neither can be switched off. So each file is named
 after the title the page should show (David 2026-12-12: "use full titles"), and the page's own top '# Title' line
-is dropped so the title shows once:
-  docs/wiki/Team-OL.md                 -> Optic-Lobe-Team-guides.md            (the landing page)
-  docs/wiki/Proofreading-guide.md      -> Optic-Lobe-Team-proofreading-guide.md
-  docs/wiki/SeaTable-dos-and-donts.md  -> Optic-Lobe-Team-SeaTable-dos-and-don'ts.md
-  docs/wiki/README.md                  -> Optic-Lobe-Team-README.md
-  docs/wiki/Common-errors.md           -> Optic-Lobe-Team-common-errors.md
+is dropped so the title shows once. GitHub lists a wiki's pages by name in alphabetical order, and that list cannot
+be reordered, so a number in each title sets the order (David 2026-12-13: "Put the README before the Proofreading
+guide using numbers in the titles", format "Optic Lobe Team guides 1: README", and the Proofreading guide is named
+"Proofreading example"; its source file kept its name):
+  docs/wiki/Team-OL.md                 -> Optic-Lobe-Team-guides.md            (the landing page, listed first)
+  docs/wiki/README.md                  -> Optic-Lobe-Team-guides-1:-README.md
+  docs/wiki/Proofreading-guide.md      -> Optic-Lobe-Team-guides-2:-Proofreading-example.md
+  docs/wiki/SeaTable-dos-and-donts.md  -> Optic-Lobe-Team-guides-3:-SeaTable-dos-and-don'ts.md
+  docs/wiki/Common-errors.md           -> Optic-Lobe-Team-guides-4:-Common-errors.md
   docs/wiki/images/*                   -> images/optic-lobe-team/*
+To reorder or rename, change ORDER below, the table on the landing page (docs/wiki/Team-OL.md), and WIKI_ERRORS in
+scripts/bot/faab_ol_bot.py (the number is part of the Common errors page's address).
 The wiki finds a page whatever the capitals in its address, so links are written in lowercase
-(.../wiki/optic-lobe-team-common-errors), which is also what faab-ol-bot links to. Other changes on the way: links
+(.../wiki/optic-lobe-team-guides-4%3A-common-errors), which is also what faab-ol-bot links to. The ':' is written
+'%3A' in a link, as a bare ':' can make a relative link read as a scheme. Other changes on the way: links
 between our pages get the new names, and each image's long alt text also becomes an italic caption line under the
 image (GitHub shows no captions). Files this script wrote before and no longer writes (Optic-Lobe-Team*.md and the
 older team-ol*.md in any spelling of the case, and their image folders) are removed first, so a renamed page
 leaves nothing behind (and a change of case works on a file system that ignores case). Every other page of the
-wiki is left alone; --home (never on the htem wiki) also writes a short Home page that points to the landing page.
+wiki is left alone; --home (never on the htem wiki) also writes a short Home page that points to the landing page
+(and removes a _Sidebar.md an earlier version of this script wrote).
 
 Usage: wiki_publish.py WIKI_CLONE [--dry] [--home]     write the pages
        wiki_publish.py WIKI_CLONE --remove [--dry]     take our pages out of that clone, write nothing
@@ -30,9 +37,12 @@ import re
 from faab.config import REPO
 
 WIKI = os.path.join(REPO, "docs", "wiki")
-PAGES = {"Team-OL": "Optic-Lobe-Team-guides", "Proofreading-guide": "Optic-Lobe-Team-proofreading-guide",
-         "SeaTable-dos-and-donts": "Optic-Lobe-Team-SeaTable-dos-and-don'ts", "README": "Optic-Lobe-Team-README",
-         "Common-errors": "Optic-Lobe-Team-common-errors"}  # faab-ol-bot links its message headings to this page
+LANDING = "Optic Lobe Team guides"                       # the landing page's title, and the start of every title
+ORDER = [("README", "README"), ("Proofreading-guide", "Proofreading example"),       # source page, name in the title
+         ("SeaTable-dos-and-donts", "SeaTable dos and don'ts"),
+         ("Common-errors", "Common errors")]             # faab-ol-bot links its message headings to this page
+PAGES = {"Team-OL": LANDING.replace(" ", "-")}           # source page -> file name (= title, spaces as dashes)
+PAGES.update({src: f"{LANDING} {i}: {name}".replace(" ", "-") for i, (src, name) in enumerate(ORDER, 1)})
 IMAGES = "images/optic-lobe-team"
 OURS = re.compile(r"(optic-lobe-team|team-ol).*\.md", re.I)          # page files of ours, now and before
 OUR_IMAGES = [IMAGES, "images/team-ol"]
@@ -46,10 +56,15 @@ LINK = re.compile(r"\]\((" + "|".join(sorted(map(re.escape, PAGES), key=len, rev
 IMAGE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\(images/(?P<file>[^)\s]+)\)[ \t]*$", re.M)
 
 
+def address(src):
+    """the page name of docs/wiki page `src` as written in a link: lowercase, ':' as '%3A'"""
+    return PAGES[src].lower().replace(":", "%3A")
+
+
 def convert(text):
     """one docs/wiki page as its published page (no top title line); also returns the image files it uses"""
     text = re.sub(r"\A# [^\n]*\n+", "", text)
-    text = LINK.sub(lambda m: f"]({PAGES[m.group(1)].lower()}{m.group(2) or ''})", text)
+    text = LINK.sub(lambda m: f"]({address(m.group(1))}{m.group(2) or ''})", text)
     used = []
 
     def image(m):
@@ -85,13 +100,13 @@ def main():
         for name in sorted(images):
             out[f"{IMAGES}/{name}"] = open(os.path.join(WIKI, "images", name), "rb").read()
         if a.home:
-            out["Home.md"] = HOME.format(landing=PAGES["Team-OL"].lower()).encode("utf-8")
+            out["Home.md"] = HOME.format(landing=address("Team-OL")).encode("utf-8")
     mine = {f for f in os.listdir(dest) if OURS.fullmatch(f)}          # names exactly as on disk
     for d in OUR_IMAGES:
         full = os.path.join(dest, d)
         mine |= {f"{d}/{f}" for f in (os.listdir(full) if os.path.isdir(full) else [])}
     if a.home:
-        mine.add("Home.md")
+        mine |= {f for f in ("Home.md", "_Sidebar.md") if os.path.exists(os.path.join(dest, f))}
     n = {"new": 0, "changed": 0, "same": 0, "removed": 0}
     for rel in sorted(mine - set(out)):                 # first: 'Team-OL.md' and 'team-ol.md' are one file on a Mac
         n["removed"] += 1

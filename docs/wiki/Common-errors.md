@@ -35,7 +35,7 @@ In the bot's lines, the first root_id is the row's cell, the tab name tells you 
 
 If you think the other object is really part of your cell, the two are not merged yet: merge them, or ask.
 
-The full steps, with screenshots, are in the [Proofreading guide](Proofreading-guide#4-keep-the-xyz-on-the-cell).
+The full steps, with screenshots, are in the [Proofreading example](Proofreading-guide#4-keep-the-xyz-on-the-cell).
 
 ### Incorrect point_xyz (not a point)
 
@@ -45,7 +45,7 @@ The full steps, with screenshots, are in the [Proofreading guide](Proofreading-g
 
 **What it means.** The row has a root_id, but its xyz is not three numbers: it is blank, a number is missing, or there is text in the cell.
 
-**How to fix it.** Go to the cell in Neuroglancer, choose a point as in the [Proofreading guide](Proofreading-guide#4-keep-the-xyz-on-the-cell), copy it with the copy button, and paste it into xyz. It should read like `7878, 14205, 1225`: three whole numbers, in voxels, separated by commas.
+**How to fix it.** Go to the cell in Neuroglancer, choose a point as in the [Proofreading example](Proofreading-guide#4-keep-the-xyz-on-the-cell), copy it with the copy button, and paste it into xyz. It should read like `7878, 14205, 1225`: three whole numbers, in voxels, separated by commas.
 
 ### Incorrect root_id (not 18 digits)
 
@@ -83,7 +83,7 @@ The full steps, with screenshots, are in the [Proofreading guide](Proofreading-g
 
 **What it means.** The same cell is on several rows with different statuses, and one of them is a word the update does not know, usually a typo. Differences between known statuses are not reported: the update settles those by itself.
 
-**How to fix it.** Correct the word on the row the bot names. Use one of the statuses in the [Proofreading guide](Proofreading-guide#statuses-in-the-sheet) (NEW, in progress, review, proofread, checked, adequate, stopped) or one of [SeaTable's statuses](README#statuses), spelled exactly.
+**How to fix it.** Correct the word on the row the bot names. Use one of the statuses in the [Proofreading example](Proofreading-guide#statuses-in-the-sheet) (NEW, in progress, review, proofread, checked, adequate, stopped) or one of [SeaTable's statuses](README#statuses), spelled exactly.
 
 ### Conflicting proofreader (different people on one cell)
 

@@ -712,7 +712,7 @@ row. With `report both` the channel report @mentions nobody, because each person
 
 **How-to links.** Under each section heading of a report or DM, the bot adds a link, "How to fix it, with an
 example", to that error's section of the Common errors page on this repo's wiki
-(<https://github.com/davidhildebrand/faab/wiki/optic-lobe-team-common-errors>, source `docs/wiki/Common-errors.md`,
+(<https://github.com/davidhildebrand/faab/wiki/optic-lobe-team-guides-4%3A-common-errors>, source `docs/wiki/Common-errors.md`,
 published with `scripts/tools/wiki_publish.py`). Every check has a section there, named like the bot's heading. To point the
 links at another copy of the page, or to leave them out, add one of these lines to `~/.config/faab-ol-bot/env`:
 

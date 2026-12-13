@@ -6,10 +6,10 @@ These pages are the working guides of the optic lobe team (team OL) for proofrea
 
 | Page | What it covers |
 |---|---|
-| [Proofreading guide](Proofreading-guide) | one cell from "I'd like to work on this" to "done and recorded": checking SeaTable first, claiming the cell, keeping its xyz on the cell, and recording the work |
-| [Common errors](Common-errors) | every error faab-ol-bot reports, with an example and the fix, and troubleshooting (for example, Neuroglancer not loading large neurons) |
-| [SeaTable dos and don'ts](SeaTable-dos-and-donts) | the short list of rules for working in SeaTable |
-| [README](README) | resources and links, Neuroglancer basics, and the full SeaTable section (views, adding a cell, choosing point_xyz, statuses, and columns) |
+| [1: README](README) | resources and links, Neuroglancer basics, and the full SeaTable section (views, adding a cell, choosing point_xyz, statuses, and columns) |
+| [2: Proofreading example](Proofreading-guide) | one cell from "I'd like to work on this" to "done and recorded": checking SeaTable first, claiming the cell, keeping its xyz on the cell, and recording the work |
+| [3: SeaTable dos and don'ts](SeaTable-dos-and-donts) | the short list of rules for working in SeaTable |
+| [4: Common errors](Common-errors) | every error faab-ol-bot reports, with an example and the fix, and troubleshooting (for example, Neuroglancer not loading large neurons) |
 
 ## Questions
 

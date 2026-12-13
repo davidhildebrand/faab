@@ -1,4 +1,4 @@
-# Proofreading guide
+# Proofreading example
 
 ## Overview
 

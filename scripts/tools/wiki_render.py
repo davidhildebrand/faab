@@ -16,8 +16,8 @@ from faab.config import FIGURES, REPO
 from faab.partners.sheet import utc_stamp
 
 WIKI = os.path.join(REPO, "docs", "wiki")
-PAGES = [("README", "README"), ("SeaTable-dos-and-donts", "SeaTable dos and don'ts"),
-         ("Proofreading-guide", "Proofreading guide"), ("Common-errors", "Common errors")]
+PAGES = [("README", "README"), ("Proofreading-guide", "Proofreading example"),   # the order of the published wiki
+         ("SeaTable-dos-and-donts", "SeaTable dos and don'ts"), ("Common-errors", "Common errors")]
 
 
 def slug(text, sep="-"):

@@ -222,8 +222,10 @@ assert set(HEADINGS) == set(TITLES)
 # issues the bot finds so it can send users example solutions when DMing about errors". A section's heading there is
 # the HEADINGS text, so its anchor is GitHub's slug of that text (help_url). FAAB_OL_BOT_WIKI overrides the page's
 # address; 'off' leaves the links out. The pages live on this repo's own wiki, not the shared htem/faab wiki (David
-# 2026-12-12); the file there is Optic-Lobe-Team-common-errors.md, and the wiki ignores capitals in a page address
-WIKI_ERRORS = "https://github.com/davidhildebrand/faab/wiki/optic-lobe-team-common-errors"
+# 2026-12-12); the file there is 'Optic-Lobe-Team-guides-4:-Common-errors.md' (title "Optic Lobe Team guides 4:
+# Common errors", David 2026-12-13; the number orders the wiki's page list and comes from ORDER in wiki_publish.py,
+# so a change of that order changes this address); the wiki ignores capitals in a page address, and '%3A' is the ':'
+WIKI_ERRORS = "https://github.com/davidhildebrand/faab/wiki/optic-lobe-team-guides-4%3A-common-errors"
 RENAMED ={"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
 
 
