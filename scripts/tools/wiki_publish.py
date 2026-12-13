@@ -36,8 +36,12 @@ PAGES = {"Team-OL": "Optic-Lobe-Team-guides", "Proofreading-guide": "Optic-Lobe-
 IMAGES = "images/optic-lobe-team"
 OURS = re.compile(r"(optic-lobe-team|team-ol).*\.md", re.I)          # page files of ours, now and before
 OUR_IMAGES = [IMAGES, "images/team-ol"]
-HOME = ("This wiki holds the working guides of the optic lobe team for proofreading and annotating the FAAB "
-        "dataset.\n\nStart here: [Optic Lobe Team guides]({landing})\n")
+MAIN = "https://github.com/htem/faab/wiki"               # the project's own wiki; we only link to it
+HOME = ("This wiki holds the working guides of the optic lobe team for proofreading and annotating the Female Adult "
+        "*Aedes aegypti* Brain (FAAB) dataset.\n\nStart here: [Optic Lobe Team guides]({landing})\n\n"
+        "The FAAB project as a whole has its own site:\n\n"
+        f"- [FAAB community wiki]({MAIN}): the project's main page, with its goals, history, and Steering Committee\n"
+        f"- [Code of Conduct]({MAIN}/Code-of-Conduct): the rules everyone who works in the dataset agrees to\n")
 LINK = re.compile(r"\]\((" + "|".join(sorted(map(re.escape, PAGES), key=len, reverse=True)) + r")(#[^)\s]*)?\)")
 IMAGE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\(images/(?P<file>[^)\s]+)\)[ \t]*$", re.M)
 
