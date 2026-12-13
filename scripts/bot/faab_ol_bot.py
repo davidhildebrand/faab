@@ -81,7 +81,7 @@ Config (read from the environment, or from ~/.config/faab-ol-bot/env lines KEY=v
   FAAB_OL_BOT_ADMINS              optional member ids (comma-separated): with the 'users' switch on, only they are
                                   answered (not set: anyone in the workspace)
   FAAB_OL_BOT_WIKI                optional: the address of the 'Common errors' wiki page that each section of a
-                                  message links to (default WIKI_ERRORS, the team OL page of the FAAB wiki); 'off' = no links
+                                  message links to (default WIKI_ERRORS, on this repo's wiki); 'off' = no links
 Printed output is counts only (no names, no root ids).
 The owner's switches (state/settings.json, set by DM; David 2026-12-04: "an owner-configurable flag for
 whether sending output to other users and/or the channel should be on or off", replacing the solo mode of the same
@@ -221,8 +221,9 @@ assert set(HEADINGS) == set(TITLES)
 # docs/wiki/Common-errors.md, published by scripts/tools/wiki_publish.py. David 2026-12-12: "specific subsections for
 # issues the bot finds so it can send users example solutions when DMing about errors". A section's heading there is
 # the HEADINGS text, so its anchor is GitHub's slug of that text (help_url). FAAB_OL_BOT_WIKI overrides the page's
-# address; 'off' leaves the links out
-WIKI_ERRORS = "https://github.com/htem/faab/wiki/team-ol-common-errors"
+# address; 'off' leaves the links out. The pages live on this repo's own wiki, not the shared htem/faab wiki (David
+# 2026-12-12); the file there is Optic-Lobe-Team-common-errors.md, and the wiki ignores capitals in a page address
+WIKI_ERRORS = "https://github.com/davidhildebrand/faab/wiki/optic-lobe-team-common-errors"
 RENAMED ={"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
 
 

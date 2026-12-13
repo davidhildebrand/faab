@@ -711,8 +711,9 @@ row. With `report both` the channel report @mentions nobody, because each person
 (`owner_on_dms group`) the message @mentions the person it is for.
 
 **How-to links.** Under each section heading of a report or DM, the bot adds a link, "How to fix it, with an
-example", to that error's section of the wiki's Common errors page (source `docs/wiki/Common-errors.md`, published
-with `scripts/tools/wiki_publish.py`). Every check has a section there, named like the bot's heading. To point the
+example", to that error's section of the Common errors page on this repo's wiki
+(<https://github.com/davidhildebrand/faab/wiki/optic-lobe-team-common-errors>, source `docs/wiki/Common-errors.md`,
+published with `scripts/tools/wiki_publish.py`). Every check has a section there, named like the bot's heading. To point the
 links at another copy of the page, or to leave them out, add one of these lines to `~/.config/faab-ol-bot/env`:
 
 ```text
