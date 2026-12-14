@@ -276,7 +276,7 @@ def no_row_numbers(wb, B, rows, cell_of, yellow, self_keys, val):
 
 
 def reconcile(wb, B, rows, cell_of, sizes, yellow, recount=None, latest_of=None, recount_out=None, log=print,
-              seatable_status=None):
+              seatable_status=None, keep_status=None):
     """rows: scan_book rows of the tracking tabs (row numbers before any deletion); cell_of(x) -> live cell id or '';
     sizes: cell -> L2 chunks (cells not listed are never called whole); yellow(x) -> True for MISMATCH rows;
     recount(pairs) -> {(upstream id, cell): synapses now} for [(upstream id as written, cell)], or None (then the
@@ -284,7 +284,10 @@ def reconcile(wb, B, rows, cell_of, sizes, yellow, recount=None, latest_of=None,
     (then rows whose cell became the block's own upstream cell are not looked for); recount_out(cell, ids) -> {id:
     synapses now from cell onto it} for downstream ids as written, or None (then per-partner sums of the rows' lists);
     seatable_status(x) -> the row's SeaTable status or '': when a row of the cell has one, every row of the cell gets
-    it (David 2026-11-18: the sheet follows SeaTable's status); the RANK only decides for cells without one."""
+    it (David 2026-11-18: the sheet follows SeaTable's status); the RANK only decides for cells without one.
+    keep_status(cell) -> True for a cell whose rows keep the status each of them has (seatable_sync --hold-status,
+    David 2026-12-13: a status that differs from SeaTable's is left for the people the bot asked); the rest of the
+    tracking (names, dates, annotation, link) is still shared."""
     val = lambda x, n: wb[x["tab"]].cell(x["row"], x["cols"][n]).value if n in x["cols"] else None
     up_of = {}
     for x in rows:
@@ -331,7 +334,8 @@ def reconcile(wb, B, rows, cell_of, sizes, yellow, recount=None, latest_of=None,
         whole = sizes.get(c, 0) >= WHOLE_L2
         for x in g:
             tab, r, cols = x["tab"], x["row"], x["cols"]
-            B.put(tab, r, cols["status"], status, why)
+            if not (keep_status and keep_status(c)):
+                B.put(tab, r, cols["status"], status, why)
             for n in ("proofreader", "checker"):
                 if n in cols and names[n]:
                     B.put(tab, r, cols[n], names[n], why)

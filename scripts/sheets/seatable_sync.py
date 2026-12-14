@@ -355,6 +355,9 @@ def main():
                     help="remove these fill colors (e.g. FFD9EAD3) from the tracking tabs, not SynCutouts (one-off)")
     ap.add_argument("--baseline", help="David's backup the update started from: a tab identical to it there is not "
                                        "exported (David 2026-11-29: \"Don't export if unchanged\")")
+    ap.add_argument("--hold-status", action="store_true",
+                    help="leave the status of every row of a cell whose worked status differs from SeaTable's (the "
+                         "bot's 'Conflicting status' asks the people; spelling is still corrected)")
     a = ap.parse_args()
     stamp = utc_stamp()
     match_path = a.match or sorted(glob.glob(fig("*_seatable_match.tsv")))[-1]
@@ -407,6 +410,30 @@ def main():
         if at_x and at_x != "0":
             orig_cells.setdefault(s(x["values"].get("root_id_orig")), set()).add(at_x)
 
+    # --hold-status (David 2026-12-13: "don't change any of the cases where the bot is waiting for users to make edits
+    # unless they are simply autocorrections"): a cell SeaTable has, with a worked status on a sheet row that differs
+    # from SeaTable's, is what faab-ol-bot reports as 'Conflicting status' (status_vs_seatable, same comparison: sets
+    # of words, a SeaTable row without a status counts, blank / NEW / NEW-DUP / candidate rows do not). The people
+    # were asked which is right, so the status cells of that cell's rows stay as typed (spelling apart)
+    def cell_now(x):
+        at = M.get((x["tab"], x["row"]), {}).get("root_at_xyz", "")
+        return curr_of(x) if latest.get(curr_of(x)) else (at or curr_of(x))
+
+    st_words = lambda t: {w.strip().lower() for w in re.split(r"[;,]", t or "") if w.strip()}
+    held = {}  # cell -> (sheet status, SeaTable status) of the first differing row
+    for x in rows if a.hold_status else ():
+        mm = M.get((x["tab"], x["row"]), {})
+        typed = status_spelling(s(x["values"].get("status")), needs_word)
+        at_x = mm.get("root_at_xyz", "")
+        off = bool(latest.get(curr_of(x))) and at_x not in ("", "0", curr_of(x))  # the SeaTable row is another cell's
+        if (mm.get("via") and not (off and mm["via"] == "xyz") and typed.lower() not in ("", "new", "new-dup", "candidate")
+                and st_words(typed) != st_words(mm.get("st_status", ""))):
+            held.setdefault(cell_now(x), (typed, "; ".join(sorted(st_words(mm.get("st_status", "")))) or "no status"))
+    if a.hold_status:
+        print(f"status held (sheet differs from SeaTable, left for the people): {len(held)} cells")
+        for cell, (sheet_st, sea_st) in sorted(held.items()):
+            print(f"   {cell}: sheet '{sheet_st}', SeaTable '{sea_st}'")
+
     def row_of(orig, tab, row):
         """the record row of root_id_orig: same tab first, then any tab; largest nsyn; never the row itself"""
         cand = [c for c in by_orig.get(orig, []) if (c[0], c[1]) != (tab, row)]
@@ -419,6 +446,7 @@ def main():
     for x in rows:
         tab, r, cols, v = x["tab"], x["row"], x["cols"], {k: s(val) for k, val in x["values"].items()}
         mm = M.get((tab, r), {})
+        hold = cell_now(x) in held  # here: x is reused for a cell further down (date formats)
         col = lambda name: cols.get(name) or (sea_col.get(tab) if name == "SeaTable" else None)
         notes_add = []
         if v.get("notes") and "notes" in cols:
@@ -481,7 +509,7 @@ def main():
         # SeaTable row is the OTHER cell's - 2026-11-19, 'proofread' became the other cell's 'needs_extending')
         if mm.get("via") and not (off_cell and mm["via"] == "xyz"):
             sts = [t for t in dict.fromkeys(x.strip() for x in mm["st_status"].split(";")) if t]
-            if "status" in cols and sts and st != "; ".join(sts):
+            if "status" in cols and sts and st != "; ".join(sts) and not hold:
                 B.put(tab, r, cols["status"], "; ".join(sts), "SeaTable status")
                 st = "; ".join(sts)
             if "proofreader" in cols and mm["st_proofreader"]:
@@ -504,7 +532,7 @@ def main():
             if col("SeaTable"):
                 mark = seatable_mark(s(wb[tab].cell(r, col("SeaTable")).value))
                 B.put(tab, r, col("SeaTable"), mark + (f": {label}" if label else ""), "SeaTable mark + label")
-        if "status" in cols and st == "checked":  # no SeaTable status to take: 'checked' is retired (2026-11-18)
+        if "status" in cols and st == "checked" and not hold:  # 'checked' is retired (2026-11-18)
             B.put(tab, r, cols["status"], "adequate", "checked -> adequate (checker and chk_date keep the check)")
             st = "adequate"
         # --- stale notes (faab.partners.stale_notes): fixed off-cell points, somata found since
@@ -633,7 +661,7 @@ def main():
             return "; ".join(sts)
 
         reconcile(wb, B, rows, cell_of, sizes, yellow, recount=recount, latest_of=latest_of, recount_out=recount_out,
-                  seatable_status=seatable_status)
+                  seatable_status=seatable_status, keep_status=(lambda cell: cell in held) if held else None)
 
     # --- left-eye PRs section
     if a.left_rows:

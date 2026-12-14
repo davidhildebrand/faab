@@ -75,6 +75,9 @@ def main():
                     help="seatable_sync.py removes these fill colors from the tracking tabs, not SynCutouts (one-off)")
     ap.add_argument("--renumber-also", nargs="+", default=[], metavar="N",
                     help="with --renumber-prs: these worked-on groups too, unless a SeaTable note names their number")
+    ap.add_argument("--hold-status", action="store_true",
+                    help="seatable_sync.py leaves a worked status that differs from SeaTable's as typed (the bot asks "
+                         "the people which is right; David 2026-12-13)")
     a = ap.parse_args()
     stamp = utc_stamp()
     book = os.path.abspath(a.book)
@@ -123,6 +126,8 @@ def main():
         args += ["--edits", a.edits]
     if a.clear_fill:
         args += ["--clear-fill", *a.clear_fill]
+    if a.hold_status:
+        args.append("--hold-status")
     run("seatable_sync", args, stamp)
 
 
