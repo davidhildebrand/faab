@@ -74,6 +74,7 @@ from faab.config import FIGURES, TMP
 from faab.partners import annotation as AN
 from faab.partners import people as PEOPLE
 from faab.partners import stale_notes as SN
+from faab.partners.reconcile import status_agrees, status_words
 from faab.partners.sheet import cell_text as s, scan_book, utc_stamp
 from faab.partners.short_notes import shorten
 from faab.pr import prs_tab as T
@@ -414,12 +415,17 @@ def main():
     # unless they are simply autocorrections"): a cell SeaTable has, with a worked status on a sheet row that differs
     # from SeaTable's, is what faab-ol-bot reports as 'Conflicting status' (status_vs_seatable, same comparison: sets
     # of words, a SeaTable row without a status counts, blank / NEW / NEW-DUP / candidate rows do not). The people
-    # were asked which is right, so the status cells of that cell's rows stay as typed (spelling apart)
+    # were asked which is right, so the status cells of that cell's rows stay as typed (spelling apart).
+    # 'checked' is the exception (David 2026-12-13: "it should be okay to replace 'checked' with 'proofread' /
+    # 'adequate'", the checker and chk_date columns keep the check): where SeaTable says adequate or proofread the two
+    # agree (status_agrees) and SeaTable's word is written; where SeaTable says something else the cell is held, and
+    # the word 'checked' itself still becomes 'adequate' on the row, so the question left for the people reads
+    # 'adequate' in the sheet against SeaTable's status
     def cell_now(x):
         at = M.get((x["tab"], x["row"]), {}).get("root_at_xyz", "")
         return curr_of(x) if latest.get(curr_of(x)) else (at or curr_of(x))
 
-    st_words = lambda t: {w.strip().lower() for w in re.split(r"[;,]", t or "") if w.strip()}
+    st_words = status_words
     held = {}  # cell -> (sheet status, SeaTable status) of the first differing row
     for x in rows if a.hold_status else ():
         mm = M.get((x["tab"], x["row"]), {})
@@ -427,7 +433,7 @@ def main():
         at_x = mm.get("root_at_xyz", "")
         off = bool(latest.get(curr_of(x))) and at_x not in ("", "0", curr_of(x))  # the SeaTable row is another cell's
         if (mm.get("via") and not (off and mm["via"] == "xyz") and typed.lower() not in ("", "new", "new-dup", "candidate")
-                and st_words(typed) != st_words(mm.get("st_status", ""))):
+                and not status_agrees(st_words(typed), st_words(mm.get("st_status", "")))):
             held.setdefault(cell_now(x), (typed, "; ".join(sorted(st_words(mm.get("st_status", "")))) or "no status"))
     if a.hold_status:
         print(f"status held (sheet differs from SeaTable, left for the people): {len(held)} cells")
@@ -532,7 +538,7 @@ def main():
             if col("SeaTable"):
                 mark = seatable_mark(s(wb[tab].cell(r, col("SeaTable")).value))
                 B.put(tab, r, col("SeaTable"), mark + (f": {label}" if label else ""), "SeaTable mark + label")
-        if "status" in cols and st == "checked" and not hold:  # 'checked' is retired (2026-11-18)
+        if "status" in cols and st == "checked":  # 'checked' is retired (2026-11-18), on a held cell too (2026-12-13)
             B.put(tab, r, cols["status"], "adequate", "checked -> adequate (checker and chk_date keep the check)")
             st = "adequate"
         # --- stale notes (faab.partners.stale_notes): fixed off-cell points, somata found since

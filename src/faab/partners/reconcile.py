@@ -46,6 +46,10 @@ RANK = ["checked", "proofread", "complete", "adequate", "review", "to_review", "
 SEATABLE_STATUSES = ("adequate", "to_review", "to review", "needs_extending", "secondpass", "duplicate", "incomplete",
                      "missing soma", "fragment", "merge_error", "not_a_neuron", "proofread", "hard", "large_fragment",
                      "tiny", "outlier_bio", "check", "complete", "damaged", "outlier_seg")
+# the sheet's 'checked' (the checker's word, wiki: "the checker sets the status to checked") is not a SeaTable status:
+# there the same cell is 'adequate' or 'proofread' (David 2026-12-13: "Since the sheets have separate columns for
+# checking, it should be okay to replace 'checked' with 'proofread'/'adequate'")
+CHECKED_MEANS = frozenset({"adequate", "proofread"})
 WHOLE_L2 = 100
 NO_COLLAPSE = ("PRs",)
 UPSTREAM = ("hop1_root_id", "upstream_PR")
@@ -84,6 +88,22 @@ def rank(st):
     if t in RANK:
         return RANK.index(t)
     return RANK.index("review") if "review" in t else len(RANK)  # 'needs review by KT'; NEW / NEW-DUP / candidate last
+
+
+def status_words(text):
+    """a status cell as the set of its words, lowercase ('Adequate; needs_extending' -> {'adequate', 'needs_extending'})"""
+    return {w.strip().lower() for w in re.split(r"[;,]", s(text)) if w.strip()}
+
+
+def status_agrees(sheet, seatable):
+    """do a sheet status and SeaTable's status (sets of words, status_words) say the same? Equal sets do, and so does
+    the sheet's 'checked' where SeaTable says adequate or proofread (CHECKED_MEANS): the update writes SeaTable's word
+    there, and the checker / chk_date columns keep the check. Used by seatable_sync --hold-status and by the bot's
+    status_vs_seatable, so both draw the line in the same place"""
+    if sheet == seatable:
+        return True
+    rest = sheet - {"checked"}
+    return "checked" in sheet and bool(seatable) and seatable <= CHECKED_MEANS and (not rest or rest == seatable)
 
 
 def parts(text):

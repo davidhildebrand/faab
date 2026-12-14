@@ -159,7 +159,7 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 • 648518347123456789: sheet PRg1hop1 proofread (XX); SeaTable 'needs_extending'
 ```
 
-**What it means.** The cell's status in the sheet differs from its status in SeaTable. The next sheet update copies SeaTable's status into the sheet.
+**What it means.** The cell's status in the sheet differs from its status in SeaTable. The next sheet update copies SeaTable's status into the sheet. The sheet's "checked" counts as the same as SeaTable's "adequate" or "proofread" and is not reported: the update writes SeaTable's word, and the checker and chk_date columns keep the record of the check.
 
 **How to fix it.** Decide which is right. If the sheet is right, update the status in SeaTable (and add your initials as proofreader there), or your status will be replaced at the next update. If SeaTable is right, there is nothing to do: the update corrects the sheet.
 

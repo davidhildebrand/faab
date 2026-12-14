@@ -43,7 +43,8 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 2026-12-05: "cases where status is different from sheet to SeaTable"), one issue per cell. Statuses
                 are compared as sets of words ('adequate; needs_extending'), case and order ignored; a SeaTable row
                 with no status counts as a difference. Rows the update fills by itself (blank, NEW, NEW-DUP,
-                candidate) are not reported. The next sheet update copies SeaTable's status, so a sheet that is right
+                candidate) are not reported, and neither is the sheet's 'checked' where SeaTable says adequate or
+                proofread (David 2026-12-13: the checker and chk_date columns keep the check). The next sheet update copies SeaTable's status, so a sheet that is right
                 means SeaTable needs the change. Same SeaTable read as not_in_seatable
   incomplete_label  a SeaTable row on a cell of the sheet whose label leaves a field blank that the other rows of
                 its type fill in (David 2026-12-09: "flag SeaTable rows with incomplete labels if matching other
@@ -147,7 +148,7 @@ from faab.clients.cave import client as cave_client, roots_at_xyz, throttle
 from faab.config import TMP
 from faab.partners import annotation as AN
 from faab.partners import people as PEOPLE
-from faab.partners.reconcile import RANK, SEATABLE_STATUSES, rank
+from faab.partners.reconcile import RANK, SEATABLE_STATUSES, rank, status_agrees
 from faab.partners.sheet import cell_text as s, utc_stamp
 
 # where the bot keeps things (David 2026-12-04: settings in tmp "seems like bad practice"; "I actually like the
@@ -657,8 +658,10 @@ def check(rows, notes=None, off=()):
             continue
         st_words = words(st_cells[cell])
         st_text = "; ".join(dict.fromkeys(x for x in st_cells[cell] if x)) or "no status"
+        # 'checked' on the sheet where SeaTable says adequate or proofread is no difference (status_agrees; David
+        # 2026-12-13: the sheet's checker columns keep the check, the update writes SeaTable's word)
         diff = [x for x in g if x["v"].get("status", "").strip().lower() not in IGNORED_STATUS
-                and words([x["v"]["status"]]) != st_words]
+                and not status_agrees(words([x["v"]["status"]]), st_words)]
         if not diff:
             continue
         parts = sorted({f"{x['tab']} {x['v']['status'].strip()}"
