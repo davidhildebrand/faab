@@ -13,8 +13,11 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 status onto every row (faab.partners.reconcile.RANK, checked > proofread > ... > review > ... >
                 stopped; David 2026-11-15: "checked > proofread. checked > review."). Blank, NEW, NEW-DUP and
                 candidate are ignored
-  proofreaders  two rows of one cell each naming someone the other row does not (names compared by initials:
-                'Nandita D' = 'ND'); a row listing everyone on another row plus a new name is not reported
+  proofreader_collision  two rows of one cell each naming someone the other row does not (names compared by
+                initials: 'Nandita D' = 'ND'); a row listing everyone on another row plus a new name is not reported.
+                Usually a fragment row someone extended until it merged into a cell another person had proofread;
+                every sheet update writes all the names on each row of the cell (called proofreaders until
+                2026-12-13)
   bad_id        a number in root_id_orig / root_id_curr that is not an 18-digit id (a digit missing, 6.48518E+17);
                 text rows (block titles, group lines, notes) are skipped
   rounded_id    root_id_orig / root_id_curr stored as a NUMBER: Google Sheets keeps 15 significant digits, so the id
@@ -184,7 +187,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "xyz_off_cell": "xyz is not on the row's cell",
     "status": "one cell, different statuses on different rows, one of them not a known status",
-    "proofreaders": "one cell, different people on different rows",
+    "proofreader_collision": "one cell, different people on different rows",
     "bad_id": "root id that is not an 18-digit id",
     "rounded_id": "root id stored as a number (Google Sheets keeps only 15 digits)",
     "bad_xyz": "row with a root id but no usable xyz",
@@ -204,7 +207,7 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
 HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "Incorrect `point_xyz` (not a point)")
     "xyz_off_cell": "Incorrect `point_xyz` (location on different root_id)",
     "status": "Incorrect `status` (not a known status word)",
-    "proofreaders": "Conflicting `proofreader` (different people on one cell)",
+    "proofreader_collision": "Conflicting `proofreader` (different people on one cell)",
     "bad_id": "Incorrect `root_id` (not 18 digits)",
     "rounded_id": "Incorrect `root_id` (stored as a number)",
     "bad_xyz": "Incorrect `point_xyz` (not a point)",
@@ -226,7 +229,16 @@ assert set(HEADINGS) == set(TITLES)
 # Common errors", David 2026-12-13; the number orders the wiki's page list and comes from ORDER in wiki_publish.py,
 # so a change of that order changes this address); the wiki ignores capitals in a page address, and '%3A' is the ':'
 WIKI_ERRORS = "https://github.com/davidhildebrand/faab/wiki/optic-lobe-team-guides-4%3A-common-errors"
-RENAMED ={"annotation_finer": "types_not_in_seatable"}  # 2026-12-04 (David: "'finer' seems like a weird name")
+# earlier names of checks: still understood in commands and in settings.json, and remembered issues keep their place
+RENAMED = {"annotation_finer": "types_not_in_seatable",  # 2026-12-04 (David: "'finer' seems like a weird name")
+           "proofreaders": "proofreader_collision"}  # 2026-12-13 (David: not "a great setting name")
+
+
+def rekey(key):
+    """an issue key remembered under a check's earlier name ('proofreaders|<cell>|...') as it is written now, so a
+    rename neither marks the issue new nor sends its DM again"""
+    k, sep, rest = key.partition("|")
+    return RENAMED.get(k, k) + sep + rest
 
 
 LOADED = set()  # the keys load_config took from CONFIG (not from the environment)
@@ -601,7 +613,8 @@ def check(rows, notes=None, off=()):
         union = frozenset().union(*sets) if sets else frozenset()
         if any(not (a <= b or b <= a) for i, a in enumerate(sets) for b in sets[i + 1:]):
             parts = sorted({f"{x['tab']} {x['v']['proofreader'].strip()}" for x in g if x["v"].get("proofreader", "").strip()})
-            out.append(dict(check="proofreaders", key=f"proofreaders|{cell}|{'/'.join(sorted(union))}", cell=cell,
+            out.append(dict(check="proofreader_collision",
+                            key=f"proofreader_collision|{cell}|{'/'.join(sorted(union))}", cell=cell,
                             tab=tabs, who=names, text=f"{cell}: " + " · ".join(parts)))
 
         # one photoreceptor, one group (David 2026-11-25: "different PR groups can't share the same exact PRs")
@@ -805,9 +818,9 @@ def issue_line(i, new_keys):
     """one issue as a report line: '• *new* TAB: text (who)' (no tab for the cell-wide checks, no who where the text
     names the people)"""
     k = i["check"]
-    tab = "" if k in ("status", "proofreaders", "not_in_seatable", "unknown_people", "status_vs_seatable") \
+    tab = "" if k in ("status", "proofreader_collision", "not_in_seatable", "unknown_people", "status_vs_seatable") \
         else f"{i['tab']}: "
-    who = f" ({i['who']})" if i["who"] and k not in ("status", "proofreaders", "status_vs_seatable") else ""
+    who = f" ({i['who']})" if i["who"] and k not in ("status", "proofreader_collision", "status_vs_seatable") else ""
     return f"• {'*new* ' if i['key'] in new_keys else ''}{tab}{i['text']}{who}"
 
 
@@ -1808,10 +1821,10 @@ def main():
     off = checks_off()
     issues = [i for i in check(rows, notes, off) if i["check"] not in off]  # off: not reported, not remembered
     state = {} if a.no_state or not os.path.exists(state_path()) else json.load(open(state_path()))
-    seen = set(state.get("open", []))
+    seen = {rekey(k) for k in state.get("open", [])}
     # who got which issue by DM, and when: {member id: {issue key: 'YYYY-MM-DD'}}; None (--no-state) = no memory, so
     # every DM lists everything. Only a real post writes it back (below)
-    dm_log = None if a.no_state else {m: dict(v) for m, v in (state.get("dm") or {}).items()}
+    dm_log = None if a.no_state else {m: {rekey(k): d for k, d in v.items()} for m, v in (state.get("dm") or {}).items()}
     first = not a.no_state and not os.path.exists(state_path())
     keys = {i["key"] for i in issues}
     new_keys = keys if (first or a.no_state) else keys - seen
