@@ -54,12 +54,18 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 coarser blank field is reported when at least 3 other rows of that type, and more than half of them,
                 carry one same value there (incomplete_labels). Named: the sheet's proofreaders and the SeaTable
                 row's annotators. SeaTable rows of cells not on the sheet are not reported. Same SeaTable read
+  stale_in_progress  a cell with a row 'in progress' for STALE_DAYS (21; FAAB_OL_BOT_STALE_DAYS) or more whose root
+                has not changed (no merge or split) for as long (David 2026-12-18; on 12-14, 57 of 86 cells in
+                progress had never been edited). Claimed since = the row's pr_date, else the first day the daily
+                check saw the row 'in progress' (in_progress.json, kept from 2026-12-18 on); last edit = the root's
+                creation time (one get_root_timestamps call). A proofreader still on it re-dates pr_date
 A row's cell = its root_id_curr while that is current, else the root at its xyz. Cells are named by full root ids and
 tabs, never row numbers (rows move).
 Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (private); everything else in one folder
 next to the code, ~/faab-ol-bot/state on the Ubuntu machine (FAAB_OL_BOT_HOME overrides): settings.json, state.json,
-last_run.txt, serve.log + logs/, reports/, activity/, cache/. Before 2026-12-04 it was tmp/faab_ol_bot (move it: see
-the guide).
+last_run.txt, serve.log + logs/, reports/, activity/, cache/, in_progress.json (stale_in_progress), and snapshots/ (a
+dated copy of the live sheet from every daily check, ~1 MB each, kept; --no-snapshot turns it off; David 2026-12-18).
+Before 2026-12-04 it was tmp/faab_ol_bot (move it: see the guide).
 Every report lists every open issue, every day, until it is resolved (David 2026-12-05: "it should report any existing
 issues until they are resolved"); a day with none posts an all-clear. The DMs to people are gentler (David 2026-12-12:
 "once an error has been DM'd to a user, give them 2-3 days to fix it before repeating the issue in a DM"): a person
@@ -137,6 +143,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import sys
 import warnings
 
@@ -202,6 +209,8 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
                           "update leaves them as they are)",  # numbers stay
     "incomplete_label": "SeaTable label leaves fields blank that the other rows of the same type fill in: complete "
                         "it in SeaTable? (the next sheet update then shows the full label)",
+    "stale_in_progress": "'in progress' for 3 weeks or more, and the cell has not been edited for 3 weeks or more: "
+                         "still working on it?",
 }
 # each check's heading in messages (David 2026-12-06: "make the headers to each subsection more clear ... not all
 # lowercase ... clearly different subsections", then sentence case like his examples); TITLES stays as the one-line
@@ -220,6 +229,7 @@ HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "In
     "unknown_people": "Unknown name (not on the Users tab)",
     "status_vs_seatable": "Conflicting `status` (differs from SeaTable)",
     "incomplete_label": "Incomplete SeaTable label (blank where the type's other rows are filled)",
+    "stale_in_progress": "Stale `status` (in progress, no recent edits)",
 }
 assert set(HEADINGS) == set(TITLES)
 # the wiki page with one section per heading above (an example line, what it means, how to fix it): its source is
@@ -515,10 +525,43 @@ def find_check(arg):
                   else f"No check is called `{t}`; send `checks` for the list.")
 
 
-def check(rows, notes=None, off=()):
+STALE_DAYS = int(os.environ.get("FAAB_OL_BOT_STALE_DAYS", "21"))  # stale_in_progress: claim and last edit this old
+IN_PROGRESS = "in_progress.json"  # in OUT: {"<tab>|<root_id_orig>": "YYYY-MM-DD" first day the bot saw it in progress}
+
+
+def row_key(x):
+    return f"{x['tab']}|{x['v'].get('root_id_orig', '') or x['v'].get('xyz', '')}"
+
+
+def in_progress(status):
+    return "in progress" in status.lower()
+
+
+def day_of(text):
+    """a date from a sheet cell ('2026-11-27 00:00:00', '26-11-27', '2026-11-27'), else None"""
+    m = re.match(r"\s*(\d{2}|\d{4})-(\d{1,2})-(\d{1,2})", text or "")
+    if not m:
+        return None
+    y = int(m.group(1)) + (2000 if len(m.group(1)) == 2 else 0)
+    try:
+        return datetime.date(y, int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def update_in_progress(history, rows, today):
+    """the 'in progress' history after today's sheet: rows in progress keep their first day (today if new); rows no
+    longer in progress drop out (a row that goes back to 'in progress' starts again)"""
+    now = {row_key(x) for x in rows if in_progress(x["v"].get("status", ""))}
+    return {k: history.get(k, today.isoformat()) for k in sorted(now)}
+
+
+def check(rows, notes=None, off=(), history=None, today=None):
     """the issues: list of dicts (check, key, cell, tab, text, who); a check that could not run appends a line to
-    `notes`; checks in `off` that cost a query (not_in_seatable, status_vs_seatable, incomplete_label) are not run
-    (the caller drops the rest)"""
+    `notes`; checks in `off` that cost a query (not_in_seatable, status_vs_seatable, incomplete_label,
+    stale_in_progress) are not run (the caller drops the rest). history = the 'in progress' history (update_in_progress)
+    for stale_in_progress; today = the check's date"""
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
     out = []
     for x in rows:
         v = x["v"]
@@ -625,6 +668,46 @@ def check(rows, notes=None, off=()):
             cls = sorted({f"{x['v'].get('class', '').strip()} in group {x['group']}" for x in g if x.get("group")})
             out.append(dict(check="pr_groups", key=f"pr_groups|{cell}|{'/'.join(map(str, grps))}", cell=cell, tab="PRs",
                             who=names, text=f"{cell}: groups {', '.join(map(str, grps))} ({'; '.join(cls)})"))
+
+    # 'in progress' for STALE_DAYS or more with no edit to the cell for as long (David 2026-12-18: "add that bot check";
+    # 57 of 86 cells in progress on 12-14 had never been edited). Claimed since = the row's pr_date when it has one (a
+    # proofreader still on it can re-date it), else the first day the bot saw the row in progress (history); last
+    # edit = the creation time of the cell's root (every merge or split makes a new root): one CAVE call for all cells
+    if "stale_in_progress" not in off:
+        hist = history or {}
+        claims = collections.defaultdict(list)  # cell -> [(claimed since, row)]
+        for cell, g in by_cell.items():
+            for x in g:
+                if in_progress(x["v"].get("status", "")):
+                    since = day_of(x["v"].get("pr_date", ""))
+                    if since is None and row_key(x) in hist:
+                        since = datetime.date.fromisoformat(hist[row_key(x)])
+                    if since is not None and (today - since).days >= STALE_DAYS:
+                        claims[cell].append((since, x))
+        made = []
+        if claims:
+            cells = sorted(claims)
+            t = throttle(t)
+            try:
+                made = c.chunkedgraph.get_root_timestamps([int(r) for r in cells])
+            except Exception as e:  # CAVE trouble: skip this check today, say so, and run the rest
+                if notes is not None:
+                    notes.append(f"stale_in_progress skipped: the edit times could not be read ({type(e).__name__})")
+            for cell, ts in zip(cells, made):
+                edited = pd.Timestamp(ts)
+                edited = (edited.tz_localize("UTC") if edited.tzinfo is None else edited.tz_convert("UTC")).date()
+                if (today - edited).days < STALE_DAYS:
+                    continue
+                since = min(s for s, _ in claims[cell])
+                g = [x for _, x in claims[cell]]
+                names = "; ".join(sorted({x["v"]["proofreader"].strip() for x in g
+                                          if x["v"].get("proofreader", "").strip()}))
+                xyz = next((x["v"]["xyz"] for x in g if x["ok_xyz"]), "")
+                out.append(dict(check="stale_in_progress", key=f"stale_in_progress|{cell}", cell=cell,
+                                tab=", ".join(sorted({x["tab"] for x in g})), who=names,
+                                text=f"{cell} (xyz {xyz}): in progress since {since:%Y-%m-%d} or earlier "
+                                     f"({(today - since).days} days), last edited {edited:%Y-%m-%d} "
+                                     f"({(today - edited).days} days ago)"))
 
     # done on the sheet, but no SeaTable row on the cell (David 2026-11-24); every cell, also one on a single row
     if all(k in off for k in ("not_in_seatable", "status_vs_seatable", "incomplete_label")):
@@ -1794,6 +1877,8 @@ def main():
     ap.add_argument("--post", action="store_true", help="post to Slack (default: write the message to a file only)")
     ap.add_argument("--all", action="store_true", help="(no effect since 2026-12-05: every open issue is always listed)")
     ap.add_argument("--no-state", action="store_true", help="neither read nor update the state file")
+    ap.add_argument("--snapshot", action=argparse.BooleanOptionalAction, default=True,
+                    help="keep a dated copy of the live sheet from each daily check in snapshots/ (default on)")
     ap.add_argument("--max-lines", type=int, default=40, help="issues listed per check")
     ap.add_argument("--serve", action="store_true", help="stay running and check every day at --at UTC")
     ap.add_argument("--at", default="06:30", help="daily check time, UTC HH:MM (with --serve)")
@@ -1854,11 +1939,23 @@ def main():
         book, source = export_live(cache_path("live.xlsx")), "live sheet"  # one copy, replaced each run
     else:
         book, source = a.book, f"backup {os.path.basename(a.book)[:19]}"
+    keep = a.live and not a.all and not a.no_state  # the daily check (not a manual one, not a test run)
+    if keep and a.snapshot:  # a dated copy of the live sheet every day (David 2026-12-18): backups + history (~1 MB)
+        os.makedirs(os.path.join(OUT, "snapshots"), exist_ok=True)
+        shutil.copy2(book, os.path.join(OUT, "snapshots", f"{stamp}_FAAB_OpticLobeTargets_BotSnapshot.xlsx"))
     rows = scan(openpyxl.load_workbook(book))
     print(f"{len(rows)} rows with a root id in {len({x['tab'] for x in rows})} tabs; checking", flush=True)
     notes = []
     off = checks_off()
-    issues = [i for i in check(rows, notes, off) if i["check"] not in off]  # off: not reported, not remembered
+    hist_path = os.path.join(OUT, IN_PROGRESS)
+    history = {} if a.no_state or not os.path.exists(hist_path) else json.load(open(hist_path))
+    history = update_in_progress(history, rows, when.date())
+    issues = [i for i in check(rows, notes, off, history=history, today=when.date())
+              if i["check"] not in off]  # off: not reported, not remembered
+    if keep:  # only the daily check moves the history on (a manual check or a test run reads it at most)
+        tmp_path = hist_path + ".tmp"
+        json.dump(history, open(tmp_path, "w"), indent=0)
+        os.replace(tmp_path, hist_path)
     state = {} if a.no_state or not os.path.exists(state_path()) else json.load(open(state_path()))
     seen = {rekey(k) for k in state.get("open", [])}
     # who got which issue by DM, and when: {member id: {issue key: 'YYYY-MM-DD'}}; None (--no-state) = no memory, so

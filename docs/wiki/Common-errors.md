@@ -173,6 +173,16 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 
 **How to fix it.** Open the SeaTable row (the number in the line is its serial_id) and fill in the blank field with the value the line quotes, if it fits the cell. The next sheet update then shows the full label.
 
+### Stale status (in progress, no recent edits)
+
+```
+• PRg1toT4T5: 648518347123456789 (xyz 7112, 17036, 5941): in progress since 2026-11-20 or earlier (28 days), last edited 2025-02-14 (672 days ago)
+```
+
+**What it means.** The row has said "in progress" for three weeks or more, and nobody has merged or split the cell for three weeks or more. A last edit in February 2025 means the cell has never been edited: that is the date of the original segmentation. The bot dates the claim from the row's pr_date, or from the first day it saw the row "in progress".
+
+**How to fix it.** If you are still working on the cell, put today's date in pr_date. If you are not, set the status back to NEW and take your name off the row, so that someone else can pick the cell up. If you have finished, set the status to adequate or proofread, in both the sheet and SeaTable.
+
 ## Troubleshooting
 
 ### Neuroglancer: the EM panels and the 3D view do not load together
