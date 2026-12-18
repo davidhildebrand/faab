@@ -159,9 +159,9 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 • 648518347123456789: sheet PRg1hop1 proofread (XX); SeaTable 'needs_extending'
 ```
 
-**What it means.** The cell's status in the sheet differs from its status in SeaTable. The next sheet update copies SeaTable's status into the sheet. The sheet's "checked" counts as the same as SeaTable's "adequate" or "proofread" and is not reported: the update writes SeaTable's word, and the checker and chk_date columns keep the record of the check.
+**What it means.** The cell's status in the sheet differs from its status in SeaTable. The sheet update leaves both as they are, so the difference stays until someone fixes it. The sheet's "checked" counts as the same as SeaTable's "adequate" or "proofread" and is not reported: the update writes SeaTable's word, and the checker and chk_date columns keep the record of the check.
 
-**How to fix it.** Decide which is right. If the sheet is right, update the status in SeaTable (and add your initials as proofreader there), or your status will be replaced at the next update. If SeaTable is right, there is nothing to do: the update corrects the sheet.
+**How to fix it.** Keep the two in step yourself: whenever you change a cell's status, change it in both the sheet and SeaTable (and add your initials as proofreader in both). Decide which status is right, then correct the other one. For example, after twig capture, set "proofread" in SeaTable as well as in the sheet.
 
 ### Incomplete SeaTable label (blank where the type's other rows are filled)
 

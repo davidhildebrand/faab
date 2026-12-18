@@ -44,8 +44,9 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 are compared as sets of words ('adequate; needs_extending'), case and order ignored; a SeaTable row
                 with no status counts as a difference. Rows the update fills by itself (blank, NEW, NEW-DUP,
                 candidate) are not reported, and neither is the sheet's 'checked' where SeaTable says adequate or
-                proofread (David 2026-12-13: the checker and chk_date columns keep the check). The next sheet update copies SeaTable's status, so a sheet that is right
-                means SeaTable needs the change. Same SeaTable read as not_in_seatable
+                proofread (David 2026-12-13: the checker and chk_date columns keep the check). Since 2026-12-18 the sheet update
+                leaves such a status as typed (--hold-status default; David: "Individual proofreaders should be updating
+                both"), so the proofreader fixes whichever of the two is wrong. Same SeaTable read as not_in_seatable
   incomplete_label  a SeaTable row on a cell of the sheet whose label leaves a field blank that the other rows of
                 its type fill in (David 2026-12-09: "flag SeaTable rows with incomplete labels if matching other
                 types with more complete labels"; type 'T5' alone where the other T5 rows say 'ol_intrinsic / visual
@@ -197,8 +198,8 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "not_in_seatable": "adequate or proofread on the sheet, but no SeaTable row is on the cell: add it to SeaTable?",
     "pr_groups": "one photoreceptor listed in more than one PR group (a photoreceptor belongs to one group only)",
     "unknown_people": "name that is not on the Users tab (write the person's initials)",  # new ones last: `checks`
-    "status_vs_seatable": "status on the sheet differs from SeaTable's: which one is right? (the next sheet update "
-                          "copies SeaTable's)",  # numbers stay
+    "status_vs_seatable": "status on the sheet differs from SeaTable's: which one is right? (update both; the sheet "
+                          "update leaves them as they are)",  # numbers stay
     "incomplete_label": "SeaTable label leaves fields blank that the other rows of the same type fill in: complete "
                         "it in SeaTable? (the next sheet update then shows the full label)",
 }
@@ -651,8 +652,8 @@ def check(rows, notes=None, off=()):
                         + (f"; its SeaTable column says '{marks[0][:60]}', but no SeaTable row is on this cell now"
                            if marks else "")))
 
-    # status on the sheet vs SeaTable's (David 2026-12-05): the update copies SeaTable's status, so a difference is
-    # either a SeaTable that lags the sheet (fix SeaTable) or a sheet that lags SeaTable (the update fixes it)
+    # status on the sheet vs SeaTable's (David 2026-12-05): a difference is a SeaTable that lags the sheet or a sheet
+    # that lags SeaTable; since 2026-12-18 the update holds it (--hold-status default), so the proofreader fixes it
     for cell, g in (by_cell.items() if "status_vs_seatable" not in off else ()):
         if cell not in st_cells:
             continue

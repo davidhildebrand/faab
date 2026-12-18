@@ -23,7 +23,9 @@ goes to tmp/<stamp>_update_<step>.log; the summaries and the exports
 (figures/sheets/<stamp>_FAABopticlobetargets-<tab>.xlsx) are printed.
 Usage: update_book.py BACKUP.xlsx [--edits E.json] [--add-inputs | --add-in2] [--no-t4t5-sort]
        [--t4t5-block-top] [--home-sort T4T5s ... [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
---clear-fill (2026-12-05, one-off): the sync removes these fill colors from the tracking tabs (not SynCutouts)."""
+--clear-fill (2026-12-05, one-off): the sync removes these fill colors from the tracking tabs (not SynCutouts).
+--hold-status is the default since 2026-12-18: a worked status that differs from SeaTable's stays as typed (proofreaders
+update both, the bot asks which is right); --no-hold-status copies SeaTable's status as before."""
 import argparse
 import os
 import re
@@ -75,9 +77,10 @@ def main():
                     help="seatable_sync.py removes these fill colors from the tracking tabs, not SynCutouts (one-off)")
     ap.add_argument("--renumber-also", nargs="+", default=[], metavar="N",
                     help="with --renumber-prs: these worked-on groups too, unless a SeaTable note names their number")
-    ap.add_argument("--hold-status", action="store_true",
+    ap.add_argument("--hold-status", action=argparse.BooleanOptionalAction, default=True,
                     help="seatable_sync.py leaves a worked status that differs from SeaTable's as typed (the bot asks "
-                         "the people which is right; David 2026-12-13)")
+                         "the people which is right; David 2026-12-13). ON BY DEFAULT since 2026-12-18 (David: "
+                         "\"Individual proofreaders should be updating both\"); --no-hold-status copies SeaTable's")
     a = ap.parse_args()
     stamp = utc_stamp()
     book = os.path.abspath(a.book)
@@ -126,8 +129,7 @@ def main():
         args += ["--edits", a.edits]
     if a.clear_fill:
         args += ["--clear-fill", *a.clear_fill]
-    if a.hold_status:
-        args.append("--hold-status")
+    args.append("--hold-status" if a.hold_status else "--no-hold-status")
     run("seatable_sync", args, stamp)
 
 

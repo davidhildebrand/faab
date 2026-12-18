@@ -4,8 +4,11 @@ add the left-eye PRs to the PRs tab; writes one .xlsx per changed tab (import vi
 Rules (David, 2026-10-30):
   - a row is 'in SeaTable' when the live root at its xyz (or, failing that, its root_id_curr) is the live root of a
     SeaTable row (figures/*_seatable_match.tsv from seatable_match.py);
-  - status: SeaTable's, always, written as SeaTable writes it (David 2026-11-18: "coerce the sheet to match the
-    SeaTable, particularly for status"; until then our 'checked' and 'proofread' were kept). 'checked' is retired as a
+  - status: SeaTable's, written as SeaTable writes it (David 2026-11-18: "coerce the sheet to match the
+    SeaTable, particularly for status"; until then our 'checked' and 'proofread' were kept), EXCEPT (default since
+    2026-12-18, --hold-status; David: "Individual proofreaders should be updating both") a worked sheet status that
+    differs from SeaTable's: that cell's rows keep their status as typed and faab-ol-bot asks which is right; blank /
+    NEW / NEW-DUP / candidate rows still take SeaTable's. --no-hold-status restores 'always SeaTable's'. 'checked' is retired as a
     status ("Checked is redundant with there being a checker and check date"): rows whose cell is not in SeaTable
     (or has no SeaTable status) go from 'checked' to 'adequate', and the checker / chk_date columns keep the check.
     --reconcile gives every row of a cell its SeaTable status (the best-status ranking only for cells without one);
@@ -356,9 +359,11 @@ def main():
                     help="remove these fill colors (e.g. FFD9EAD3) from the tracking tabs, not SynCutouts (one-off)")
     ap.add_argument("--baseline", help="David's backup the update started from: a tab identical to it there is not "
                                        "exported (David 2026-11-29: \"Don't export if unchanged\")")
-    ap.add_argument("--hold-status", action="store_true",
+    ap.add_argument("--hold-status", action=argparse.BooleanOptionalAction, default=True,
                     help="leave the status of every row of a cell whose worked status differs from SeaTable's (the "
-                         "bot's 'Conflicting status' asks the people; spelling is still corrected)")
+                         "bot's 'Conflicting status' asks the people; spelling is still corrected). ON BY DEFAULT "
+                         "since 2026-12-18 (David: \"Individual proofreaders should be updating both\"); "
+                         "--no-hold-status copies SeaTable's status")
     a = ap.parse_args()
     stamp = utc_stamp()
     match_path = a.match or sorted(glob.glob(fig("*_seatable_match.tsv")))[-1]
