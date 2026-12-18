@@ -95,6 +95,11 @@ Do this before you start on a cell and before you add a row.
 
 1. Get the cell's **current** root_id in Neuroglancer, at the cell's point. Root IDs change every time a neuron is edited, so an ID from a spreadsheet or an old link may be out of date.
 2. Search SeaTable for that root_id in your own view.
+
+A quicker first look: Neuroglancer already shows it. In the Seg tab of the segmentation layer (the panel on the right), the list at the bottom names every visible neuron. A neuron that is in SeaTable has a label next to its ID, starting with its serial_id. A neuron with no label is not in SeaTable.
+
+![The Seg tab's list of visible neurons (boxed, lower right). The blue neuron has a label starting with its SeaTable serial_id (40579), so it is in SeaTable. The orange neuron has no label, so it is not in SeaTable yet](images/seatable-visible-list.png)
+
 3. SeaTable updates root_id from point_xyz about every 30 minutes, so a cell edited very recently may still be listed under its previous ID. If you find nothing but the cell was just edited, check again later.
 4. If the cell is there, read its status, proofreader, annotator, and notes. If someone else is listed and the cell is not finished, contact them before you edit it.
 

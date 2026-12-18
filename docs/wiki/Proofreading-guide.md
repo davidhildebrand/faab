@@ -11,7 +11,7 @@ This page takes one cell from "I'd like to work on this" to "done and recorded".
 This keeps anyone from redoing a cell that someone else has finished or is working on.
 
 1. **Get the cell's current root_id.** Open the row's xyz in Neuroglancer and read the segment ID there. Root IDs change with every edit, so the ID in the sheet or in an old link may be out of date.
-2. **Search SeaTable for that root_id** in your own view, not by filtering the default view. SeaTable updates root_id from point_xyz about every 30 minutes, so a cell edited very recently may still be listed under its previous ID.
+2. **Search SeaTable for that root_id** in your own view, not by filtering the default view. SeaTable updates root_id from point_xyz about every 30 minutes, so a cell edited very recently may still be listed under its previous ID. For a quick first look, see the list of visible neurons at the bottom of the Seg tab in Neuroglancer: a neuron that is in SeaTable has a label starting with its serial_id, and one with no label is not in SeaTable (see [the README](README#checking-whether-a-cell-is-already-in-seatable) for a picture).
 3. **Check the sheet as well.** The same cell may appear on other tabs. The SeaTable column says "present" (already in SeaTable) or "added" (our team added it).
 4. **Decide:**
    - Not in SeaTable and not being worked on in the sheet: go ahead.
