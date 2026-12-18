@@ -1347,6 +1347,38 @@ def switch_check(user, cmd, arg, now):
             f"`off {k}` turns it off."), True
 
 
+CELL_FIELD_MAX = {"notes": 600}  # characters of a field in a 'cell' answer (others 150)
+SLACK_MAX = 3900  # characters per message we send (Slack shows ~4,000 before folding a message)
+
+
+def cut(text, n):
+    """text shortened to n characters, with a visible mark when anything was left out (a proofreader, 2026-12-18:
+    long notes came back cut off without a sign)"""
+    t = text.strip()
+    return t if len(t) <= n else t[:n].rstrip() + " … (shortened; the full text is on the sheet)"
+
+
+def split_message(text, limit=SLACK_MAX):
+    """text in parts of <= limit characters, split between lines (a single longer line is split inside), so a long
+    answer goes out as several messages instead of being cut off"""
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if cur:
+                parts.append(cur)
+                cur = ""
+            parts.append(line[:limit])
+            line = line[limit:]
+        if cur and len(cur) + 1 + len(line) > limit:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    if cur or not parts:
+        parts.append(cur)
+    return parts
+
+
 def cell_rows(rows, rid, source):
     """Slack text: the sheet's rows of cell rid: its root_id_curr or root_id_orig is rid, or its xyz is on rid now
     (x['at'], the root at the xyz, as in the bot's messages; the sheet's ids can be older)"""
@@ -1365,7 +1397,7 @@ def cell_rows(rows, rid, source):
             where += f" (as root_id_orig; root_id_curr {cu or 'blank'})"
         elif at and at != rid:
             where += " (its xyz is on " + ("no cell" if at == "0" else at) + ")"
-        bits = [f"{k} {v[k].strip()[:150]}" for k in CELL_FIELDS if v.get(k, "").strip()]
+        bits = [f"{k} {cut(v[k], CELL_FIELD_MAX.get(k, 150))}" for k in CELL_FIELDS if v.get(k, "").strip()]
         out.append(f"• {where}: " + (" · ".join(bits) or "no status, people, annotation, or xyz"))
     return "\n".join(out)
 
@@ -1569,16 +1601,19 @@ def serve(a):
         if not u or u == owner() or settings()["owner_on_dms"] == "off":
             return
         try:
-            post(owner(), (f"Copy of my answer to {person_label(u)}, who sent `{getattr(ctx, 'text', '')[:200]}`:\n"
-                           + text)[:3900])
+            parts = split_message(f"Copy of my answer to {person_label(u)}, who sent "
+                                  f"`{getattr(ctx, 'text', '')[:200]}`:\n" + text)
+            post(owner(), parts[0], parts[1:])
         except Exception as e:  # SlackError included
             log(f"listener: copy to the owner failed: {type(e).__name__}: {e}")
 
     def say(where, text):
-        """an answer in the asker's DM; in the thread of their question when it is long (banc-bot's 1500); copied to
-        the owner when the asker is someone else"""
+        """an answer in the asker's DM; in the thread of their question when it is long (banc-bot's 1500); an answer
+        longer than one Slack message continues in further messages in that thread (never cut off); copied to the
+        owner when the asker is someone else"""
         ch, ts = where
-        out = post(ch, text[:3900], thread_ts=ts if ts and len(text) > 1500 else None)
+        parts = split_message(text)
+        out = post(ch, parts[0], parts[1:], thread_ts=ts if ts and len(text) > 1500 else None)
         copy_to_owner(text)
         return out
 

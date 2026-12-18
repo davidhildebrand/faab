@@ -177,6 +177,8 @@ Each reconstructed neuron should occupy one row. Before adding a new row, check 
 
 ### Columns
 
+The table started from the project README, which was written mostly for the central brain and the antennal lobe. Where a column is used in the optic lobe, "Optic lobe:" gives the values found on optic lobe rows in SeaTable in December 2026. These are examples of current use, not new rules. If you are unsure which value fits, ask in the optic lobe channel before you invent a new one.
+
 | Column | Contents |
 |---|---|
 | supervoxel_id | an invariant supervoxel of the neuron, updated every 30 minutes from point_xyz |
@@ -186,14 +188,14 @@ Each reconstructed neuron should occupy one row. Before adding a new row, check 
 | root_duplicated | checked when the same neuron appears more than once |
 | side | side of the soma (if known) or of the entry point (sensory and ascending neurons). Note the [orientation](#orientation) |
 | group | the lowest serial_id of a pair or larger set of homologous neurons. Neurons matched across sides share a group |
-| type | the neuron's name in this dataset. All neurons of a group share a type |
-| superclass | broadest class: cb_intrinsic, ol_intrinsic, ascending_neuron, descending_neuron, cb_sensory, ol_sensory, or cb_motor |
-| neuropils | main neuropil(s) innervated: AMMC, AL, CX, GNG, LH, LO, ME, MB, SLP, SMP, or TBD ([nomenclature](https://www.sciencedirect.com/science/article/pii/S0896627313011781?via%3Dihub)) |
+| type | the neuron's name in this dataset. All neurons of a group share a type. Optic lobe: for example L1, L2, L3, L4, L5, R1/R6, R2/R5, R3/R4, R7, R8, Mi, Tm, T4, T5; a question mark marks a tentative type (for example T4c?) |
+| superclass | broadest class: cb_intrinsic, ol_intrinsic, ascending_neuron, descending_neuron, cb_sensory, ol_sensory, or cb_motor. Optic lobe: ol_intrinsic (neurons that stay in the optic lobe), ol_sensory (photoreceptors), visual_projection (optic lobe to central brain), visual_centrifugal (central brain to optic lobe), and ol_bilateral (both optic lobes). Also in use: glia, not_a_neuron, and "to be confirmed" values such as central_tbc and sensory_tbc |
+| neuropils | main neuropil(s) innervated: AMMC, AL, CX, GNG, LH, LO, ME, MB, SLP, SMP, or TBD ([nomenclature](https://www.sciencedirect.com/science/article/pii/S0896627313011781?via%3Dihub)). Optic lobe: LA (lamina), ME (medulla), AME (accessory medulla), LO (lobula), LOP (lobula plate). The column is filled on only about 1 in 10 optic lobe rows so far |
 | axon_tract | main axon tract, for example mALT or lALT |
 | hemilineage | developmental origin, where known or inferred |
-| class | second level, for example ALPN or ALLN, or DNa, DNb, and so on for descending neurons |
-| subclass | third level, with rules that vary by superclass. Central brain intrinsic neurons: IR (ipsilateral to the soma, one neuropil), BR (bilateral, one neuropil), CR (contralateral, one neuropil), II (ipsilateral, two neuropils), BI (bilateral, two neuropils), and CI (contralateral, two neuropils), with more detail where useful, for example II_UNI / II_MUL for uniglomerular / multiglomerular ALPNs |
-| subsubclass | currently glomerulus number(s), but may be used for other purposes for other neurons |
+| class | second level, for example ALPN or ALLN, or DNa, DNb, and so on for descending neurons. Optic lobe: for example LMC (lamina monopolar cells), Mi, Tm, T, LPi, LPT (lobula plate tangential cells), and OLSN (photoreceptors); most optic lobe rows leave it blank |
+| subclass | third level, with rules that vary by superclass. Central brain intrinsic neurons: IR (ipsilateral to the soma, one neuropil), BR (bilateral, one neuropil), CR (contralateral, one neuropil), II (ipsilateral, two neuropils), BI (bilateral, two neuropils), and CI (contralateral, two neuropils), with more detail where useful, for example II_UNI / II_MUL for uniglomerular / multiglomerular ALPNs. Optic lobe: "visual" on most ol_intrinsic rows; visual projection neurons use a group name, for example MeTu, MeTu4, LC, or MeVP |
+| subsubclass | in the antennal lobe, glomerulus number(s); used for other purposes for other neurons. Optic lobe: for example T4 or T5, MeTu shape clusters (metu_c01 to metu_c09), and "inner" / "outer" on photoreceptors |
 | notes | comments from annotators and proofreaders: prefix with your initials and separate entries with semicolons |
 | annotator | who labeled and annotated the neuron (if you did both this and the proofreading, put your initials in both columns) |
 | status | proofreading status (see [Statuses](#statuses)) |
