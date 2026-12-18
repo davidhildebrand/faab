@@ -170,6 +170,7 @@ Each reconstructed neuron should occupy one row. Before adding a new row, check 
 |---|---|
 | to_review | the default, before proofreading |
 | adequate | proofread to a usable standard |
+| proofread | proofreading finished by the proofreader (used by the optic lobe team; counted as adequate for now) |
 | needs_extending | the neuron needs extending |
 | merge_error | the neuron needs a split |
 | complete | only for neurons judged entirely finished |
@@ -177,7 +178,9 @@ Each reconstructed neuron should occupy one row. Before adding a new row, check 
 
 ### Columns
 
-The table started from the project README, which was written mostly for the central brain and the antennal lobe. Where a column is used in the optic lobe, "Optic lobe:" gives the values found on optic lobe rows in SeaTable in December 2026. These are examples of current use, not new rules. If you are unsure which value fits, ask in the optic lobe channel before you invent a new one.
+The first table lists the columns every row uses in the same way. The label columns are filled differently in each part of the brain, so the second table shows them side by side for the optic lobe, the antennal lobe, and the rest of the central brain. Its values are the ones found in SeaTable in December 2026. They are examples of current use, not new rules: if you are unsure which value fits, ask your team before you invent a new one.
+
+#### Columns for every neuron
 
 | Column | Contents |
 |---|---|
@@ -188,26 +191,35 @@ The table started from the project README, which was written mostly for the cent
 | root_duplicated | checked when the same neuron appears more than once |
 | side | side of the soma (if known) or of the entry point (sensory and ascending neurons). Note the [orientation](#orientation) |
 | group | the lowest serial_id of a pair or larger set of homologous neurons. Neurons matched across sides share a group |
-| type | the neuron's name in this dataset. All neurons of a group share a type. Optic lobe: for example L1, L2, L3, L4, L5, R1/R6, R2/R5, R3/R4, R7, R8, Mi, Tm, T4, T5; a question mark marks a tentative type (for example T4c?) |
-| superclass | broadest class: cb_intrinsic, ol_intrinsic, ascending_neuron, descending_neuron, cb_sensory, ol_sensory, or cb_motor. Optic lobe: ol_intrinsic (neurons that stay in the optic lobe), ol_sensory (photoreceptors), visual_projection (optic lobe to central brain), visual_centrifugal (central brain to optic lobe), and ol_bilateral (both optic lobes). Also in use: glia, not_a_neuron, and "to be confirmed" values such as central_tbc and sensory_tbc |
-| neuropils | main neuropil(s) innervated: AMMC, AL, CX, GNG, LH, LO, ME, MB, SLP, SMP, or TBD ([nomenclature](https://www.sciencedirect.com/science/article/pii/S0896627313011781?via%3Dihub)). Optic lobe: LA (lamina), ME (medulla), AME (accessory medulla), LO (lobula), LOP (lobula plate). The column is filled on only about 1 in 10 optic lobe rows so far |
-| axon_tract | main axon tract, for example mALT or lALT |
-| hemilineage | developmental origin, where known or inferred |
-| class | second level, for example ALPN or ALLN, or DNa, DNb, and so on for descending neurons. Optic lobe: for example LMC (lamina monopolar cells), Mi, Tm, T, LPi, LPT (lobula plate tangential cells), and OLSN (photoreceptors); most optic lobe rows leave it blank |
-| subclass | third level, with rules that vary by superclass. Central brain intrinsic neurons: IR (ipsilateral to the soma, one neuropil), BR (bilateral, one neuropil), CR (contralateral, one neuropil), II (ipsilateral, two neuropils), BI (bilateral, two neuropils), and CI (contralateral, two neuropils), with more detail where useful, for example II_UNI / II_MUL for uniglomerular / multiglomerular ALPNs. Optic lobe: "visual" on most ol_intrinsic rows; visual projection neurons use a group name, for example MeTu, MeTu4, LC, or MeVP |
-| subsubclass | in the antennal lobe, glomerulus number(s); used for other purposes for other neurons. Optic lobe: for example T4 or T5, MeTu shape clusters (metu_c01 to metu_c09), and "inner" / "outer" on photoreceptors |
-| notes | comments from annotators and proofreaders: prefix with your initials and separate entries with semicolons |
-| annotator | who labeled and annotated the neuron (if you did both this and the proofreading, put your initials in both columns) |
+| type | the neuron's name in this dataset. All neurons of a group share a type (examples by region below) |
 | status | proofreading status (see [Statuses](#statuses)) |
+| annotator | who labeled and annotated the neuron (if you did both this and the proofreading, put your initials in both columns) |
 | proofreader | who merged or split the neuron in Neuroglancer (not who annotated it) |
+| notes | comments from annotators and proofreaders: prefix with your initials and separate entries with semicolons |
 | soma_xyz | soma coordinates, when the soma cannot be connected |
+| hemilineage | developmental origin, where known or inferred |
 | birthtime | "early" (larger soma, more elaborate, likely unique per side) or "late" (likely one of a population of similar neurons) |
-| nerve | nerve through which a sensory neuron enters or an efferent / motor neuron exits |
 | synonyms | names for this type in the literature, with references |
 | flywire_type | the type in the FlyWire FAFB dataset, for neurons matched to *Drosophila* homologs |
-| receptor | for example, the olfactory or gustatory receptor expressed, where known |
-| instance | please ignore for now |
 | lrcid | left-right clustering ID, for example C002:001 (the 1st neuron of the 2nd clustering run, LR NBLAST for PNs) or C010:1000 (the 1000th neuron of the 10th run, by connectivity for ORNs) |
+| instance | please ignore for now |
+
+#### Label columns by region
+
+| Column | Optic lobe | Antennal lobe | Central brain |
+|---|---|---|---|
+| superclass | ol_intrinsic (stays in the optic lobe), ol_sensory (photoreceptors), visual_projection (optic lobe to central brain), visual_centrifugal (central brain to optic lobe), ol_bilateral (both optic lobes) | mostly cb_intrinsic (projection and local neurons); cb_sensory for the olfactory sensory neurons | cb_intrinsic, cb_sensory, descending_neuron, ascending_neuron, cb_motor, cb_efferent, cb_neuroendocrine |
+| class | for example LMC (lamina monopolar cells), Mi, Tm, T, LPi, LPT (lobula plate tangential cells), OLSN (photoreceptors); most rows leave it blank | ALPN (projection neurons), ALLN (local neurons), ALON, ALIN, ALSN (sensory neurons) | for example KC, CX, LHN, LHON, LHLN, DAN, SEZLN; DNa, DNb, DNg, DNp for descending neurons |
+| subclass | "visual" on most ol_intrinsic rows; visual projection neurons use a group name, for example MeTu, MeTu4, LC, MeVP | projection neurons: II_UNI / II_MUL (uniglomerular / multiglomerular); local neurons: for example IR_broad, IR_patchy_b, IR_regional, IR_sparse | intrinsic neurons: IR (ipsilateral to the soma, one neuropil), BR (bilateral, one neuropil), CR (contralateral, one neuropil), II (ipsilateral, two neuropils), BI (bilateral, two neuropils), CI (contralateral, two neuropils), with more detail where useful; others for example olfactory (sensory neurons), PFN, FBt, FS (central complex) |
+| subsubclass | for example T4 or T5, MeTu shape clusters (metu_c01 to metu_c09), "inner" / "outer" on photoreceptors | glomerulus number(s), for example G22, G08_b, G44_G53 | for example KC1 to KC5, PFNp, PFNa |
+| type | for example L1, L2, L3, L4, L5, R1/R6, R2/R5, R3/R4, R7, R8, Mi, Tm, T4, T5; a question mark marks a tentative type (for example T4c?) | for example G49_vPN, G30_lPN_b, G24_relay | for example KC1 to KC5, G59_SN |
+| neuropils ([nomenclature](https://www.sciencedirect.com/science/article/pii/S0896627313011781?via%3Dihub)) | LA (lamina), ME (medulla), AME (accessory medulla), LO (lobula), LOP (lobula plate); filled on only about 1 in 10 rows so far | AL, plus LH, MB, GNG, ARC_a, or ARC_b where the neuron reaches them | for example LH, MB, FB, EB, PB, NO, GA, GNG, AMMC, SLP, SMP; TBD when unsure |
+| axon_tract | rarely used | mALT, mlALT, lALT, dALT | for example I01, lALT |
+| nerve | not used so far | antennal nerve, maxillary nerve | the nerve a sensory neuron enters through or an efferent / motor neuron exits through, for example antennal nerve, maxillary nerve, maxillary-labial nerves |
+| receptor | not used so far | the olfactory receptor expressed, where known (not filled yet) | for example the gustatory receptor expressed, where known |
+| hemilineage | numbered, for example 012, 007, 033 | for example ALl1_dorsal, ALl1_ventral, ALad1, ALv1, ALv2 | for example DL1_dorsal, EBa1, WEDd1, or numbered |
+
+Also in use in every region: superclass glia, not_a_neuron, and "to be confirmed" values such as central_tbc and sensory_tbc.
 
 ### Reading and writing many rows
 

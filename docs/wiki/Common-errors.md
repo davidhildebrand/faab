@@ -4,7 +4,7 @@
 
 faab-ol-bot checks the optic lobe targets sheet once a day and tells each of us about the rows with our name that need a fix. Each heading under [Errors the bot reports](#errors-the-bot-reports) is one of its message headings, with an example line, what it means, and how to fix it. You get a new issue at the next daily check. If it is still open a few days later, the bot sends it again, and it keeps doing so until the issue is fixed.
 
-In the bot's lines, the first root_id is the row's cell, the tab name tells you where the row is, and the initials at the end are the row's proofreader. To see every row of a cell, send the bot `cell ROOT_ID` in a direct message. The answer shows a shortened version of long notes (marked "shortened; the full text is on the sheet"), so read the full note on the sheet. A cell with many rows gets its answer in several messages in the same thread.
+In the bot's lines, the first root_id is the row's cell, the tab name tells you where the row is, and the initials at the end are the row's proofreader. To see every row of a cell, send the bot `cell ROOT_ID` in a direct message. A long note in the answer is shortened and ends in "...": read the full note on the sheet. A cell with many rows gets its answer in several messages in the same thread.
 
 [Troubleshooting](#troubleshooting), at the end, collects problems that are not sheet errors, such as Neuroglancer not loading.
 

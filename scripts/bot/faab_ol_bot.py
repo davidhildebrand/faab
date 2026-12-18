@@ -1352,10 +1352,10 @@ SLACK_MAX = 3900  # characters per message we send (Slack shows ~4,000 before fo
 
 
 def cut(text, n):
-    """text shortened to n characters, with a visible mark when anything was left out (a proofreader, 2026-12-18:
-    long notes came back cut off without a sign)"""
+    """text shortened to n characters, ending in '...' when anything was left out (a proofreader, 2026-12-18: long
+    notes came back cut off without a sign; David: end it with a simple '...')"""
     t = text.strip()
-    return t if len(t) <= n else t[:n].rstrip() + " … (shortened; the full text is on the sheet)"
+    return t if len(t) <= n else t[:n].rstrip() + "..."
 
 
 def split_message(text, limit=SLACK_MAX):
