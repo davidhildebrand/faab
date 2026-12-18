@@ -85,12 +85,12 @@ When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "mi
 | NEW | not started yet |
 | in progress | someone is working on it (see proofreader) |
 | review | proofread, but a second look is requested |
-| proofread | finished by the proofreader |
+| adequate | the backbone is proofread |
+| proofread | proofread after twig capture (the small branches attached as well) |
 | checked | finished and checked by a second person |
-| adequate | SeaTable's status for a usable cell |
 | stopped | work stopped, for example an orphan fragment that can't be attached |
 
-Our "proofread" and "checked" both count as SeaTable "adequate" for now.
+The sheet and SeaTable use the same two words for the two stages: mark a cell **adequate** once its backbone is proofread, and **proofread** after twig capture.
 
 ## Questions
 
