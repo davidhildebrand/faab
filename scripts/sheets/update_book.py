@@ -13,6 +13,8 @@ first, 2026-11-10); the later steps then run on its full workbook and the sync e
 update unless --no-t4t5-sort, scripts/partners/t4t5_sort.py (2026-11-12): T4T5-1 / T4T5-2 rows ordered by distance from
 the PR group 1 column, putative-LMC notes on T4T5-2 rows, the distance column far right. Point lookups share
 the supervoxel cache (faab.clients.cave.supervoxels_at_xyz), so only the first step reads new points. After the
+T4/T5 sort, --add-t4t5s IDS.txt runs scripts/sheets/t4t5s_add.py (2026-12-19): those PRg1toT4T5 cells labeled T4 / T5
+join the T4T5s tab ('annotated'), each placed where the home-column sort would put it (T4T5s is exported). After the
 T4/T5 sort, --home-sort TAB ... (e.g. T4T5s) and --renumber-prs run scripts/sheets/home_column_sort.py (2026-11-25) with
 the lines the sort just saved: those tabs ordered by distance from the PR group 1 column, and the right-side PR groups
 nobody has worked on renumbered by their distance from PR group 1 (a one-off, David 2026-11-25). Before the
@@ -21,7 +23,7 @@ applied again to today's connectivity (rows recounted; rows below the criteria m
 nobody worked on them; newly qualifying cells added); the tabs it changes are exported. Each step's output
 goes to tmp/<stamp>_update_<step>.log; the summaries and the exports
 (figures/sheets/<stamp>_FAABopticlobetargets-<tab>.xlsx) are printed.
-Usage: update_book.py BACKUP.xlsx [--edits E.json] [--add-inputs | --add-in2] [--no-t4t5-sort]
+Usage: update_book.py BACKUP.xlsx [--edits E.json] [--add-inputs | --add-in2] [--no-t4t5-sort] [--add-t4t5s IDS.txt]
        [--t4t5-block-top] [--home-sort T4T5s ... [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
 --clear-fill (2026-12-05, one-off): the sync removes these fill colors from the tracking tabs (not SynCutouts).
 --hold-status is the default since 2026-12-18: a worked status that differs from SeaTable's stays as typed (proofreaders
@@ -63,6 +65,8 @@ def main():
     ap.add_argument("--no-t4t5-sort", action="store_true", help="skip scripts/partners/t4t5_sort.py")
     ap.add_argument("--t4t5-block-top", action="store_true",
                     help="t4t5_sort.py moves the target T4/T5 block (PR+3) to the top of PRg1toT4T5 and titles it T4T5")
+    ap.add_argument("--add-t4t5s", metavar="IDS.txt",
+                    help="scripts/sheets/t4t5s_add.py: these PRg1toT4T5 cells labeled T4 / T5 join the T4T5s tab")
     ap.add_argument("--no-membership", action="store_true", help="skip scripts/sheets/membership_check.py --apply")
     ap.add_argument("--export", nargs="+", default=[], help="tabs the sync exports even when it changes nothing there")
     ap.add_argument("--home-sort", nargs="+", default=[], metavar="TAB",
@@ -105,6 +109,15 @@ def main():
         # the sort marks PR groups too; keep the tabs earlier steps (membership) changed
         export = ["--export", *dict.fromkeys((export[1:] if export else a.export) + ["PRg1toT4T5", "PRs"])]
         lines = re.search(r"home-column lines saved: (\S+\.json)", out)
+    if a.add_t4t5s:  # 2026-12-19: PRg1toT4T5 cells labeled T4 / T5 added to the T4T5s tab, placed by distance
+        args = [os.path.join(HERE, "t4t5s_add.py"), book, a.add_t4t5s]
+        if not a.no_t4t5_sort and lines:
+            args += ["--lines", lines.group(1)]
+        out = run("t4t5s_add", args, stamp)
+        hit = re.search(r"full workbook (\S+\.xlsx)", out)
+        if hit:
+            book = hit.group(1)
+            export = ["--export", *dict.fromkeys((export[1:] if export else a.export) + ["T4T5s"])]
     if a.home_sort or a.renumber_prs:  # 2026-11-25: tabs by distance from the PR group 1 column; PR group renumbering
         args = [os.path.join(HERE, "home_column_sort.py"), book]
         if a.home_sort:
