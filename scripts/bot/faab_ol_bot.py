@@ -54,7 +54,7 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 coarser blank field is reported when at least 3 other rows of that type, and more than half of them,
                 carry one same value there (incomplete_labels). Named: the sheet's proofreaders and the SeaTable
                 row's annotators. SeaTable rows of cells not on the sheet are not reported. Same SeaTable read
-  stale_in_progress  a cell with a row 'in progress' for STALE_DAYS (21; FAAB_OL_BOT_STALE_DAYS) or more whose root
+  stale_in_progress  a cell with a row 'in progress' for STALE_DAYS (10; FAAB_OL_BOT_STALE_DAYS) or more whose root
                 has not changed (no merge or split) for as long (David 2026-12-18; on 12-14, 57 of 86 cells in
                 progress had never been edited). Claimed since = the row's pr_date, else the first day the daily
                 check saw the row 'in progress' (in_progress.json, kept from 2026-12-18 on); last edit = the root's
@@ -193,6 +193,8 @@ IGNORED_STATUS = {"", "new", "new-dup", "candidate"}
 DONE = set(RANK[:RANK.index("adequate") + 1])  # checked, proofread, complete, adequate: should be in SeaTable
 SEATABLE_SERVER = "https://flytable.mrc-lmb.cam.ac.uk/"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# stale_in_progress: claim and last edit this many days old (David 2026-12-18: 10, "not 21")
+STALE_DAYS = int(os.environ.get("FAAB_OL_BOT_STALE_DAYS", "10"))
 TITLES = {  # plain labels for the proofreaders (no internal jargon)
     "xyz_off_cell": "xyz is not on the row's cell",
     "status": "one cell, different statuses on different rows, one of them not a known status",
@@ -209,8 +211,8 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
                           "update leaves them as they are)",  # numbers stay
     "incomplete_label": "SeaTable label leaves fields blank that the other rows of the same type fill in: complete "
                         "it in SeaTable? (the next sheet update then shows the full label)",
-    "stale_in_progress": "'in progress' for 3 weeks or more, and the cell has not been edited for 3 weeks or more: "
-                         "still working on it?",
+    "stale_in_progress": f"'in progress' for {STALE_DAYS} days or more, and the cell has not been edited for "
+                         f"{STALE_DAYS} days or more: still working on it?",
 }
 # each check's heading in messages (David 2026-12-06: "make the headers to each subsection more clear ... not all
 # lowercase ... clearly different subsections", then sentence case like his examples); TITLES stays as the one-line
@@ -525,7 +527,6 @@ def find_check(arg):
                   else f"No check is called `{t}`; send `checks` for the list.")
 
 
-STALE_DAYS = int(os.environ.get("FAAB_OL_BOT_STALE_DAYS", "21"))  # stale_in_progress: claim and last edit this old
 IN_PROGRESS = "in_progress.json"  # in OUT: {"<tab>|<root_id_orig>": "YYYY-MM-DD" first day the bot saw it in progress}
 
 
