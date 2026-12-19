@@ -683,12 +683,15 @@ def apply(A, out_path):
     # PRg1toT4T5's top title says when its blocks were last recounted (David 2026-12-04: "refresh the date each
     # update"): '... both blocks recounted at every sheet update, last YYYY-MM-DD' -> today (UTC); this step is the
     # recount, so the date is true whenever it runs
-    if "PRg1toT4T5" in wb.sheetnames and isinstance(wb["PRg1toT4T5"]["A1"].value, str):
-        c = wb["PRg1toT4T5"]["A1"]
+    # the title sits on A2 since 2026-12-19, below one empty row (t4t5_sort keeps it): the first '>>>' cell of rows 1-5
+    c = next((wb["PRg1toT4T5"].cell(r, 1) for r in range(1, 6) if "PRg1toT4T5" in wb.sheetnames
+              and isinstance(wb["PRg1toT4T5"].cell(r, 1).value, str)
+              and wb["PRg1toT4T5"].cell(r, 1).value.startswith(">>>")), None)
+    if c is not None:
         today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         new = re.sub(r"\blast \d{4}-\d{2}-\d{2}\b", f"last {today}", c.value)
         if new != c.value:
-            log.append(dict(tab="PRg1toT4T5", row=1, root="", column="title", old=c.value, new=new,
+            log.append(dict(tab="PRg1toT4T5", row=c.row, root="", column="title", old=c.value, new=new,
                             why="recount date"))
             c.value = new
             if "PRg1toT4T5" not in changed_tabs:

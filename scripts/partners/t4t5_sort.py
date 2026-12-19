@@ -531,6 +531,11 @@ def main():
             dest = target_of.get(x["row"], b["kind"])
             key_of[x["row"]] = (tier(x, KIND_HOP[dest] == "T4T5-2"), x["grp"], i if dest == b["kind"] else 10000 + i)
     plan, kept_blocks = [], []
+    # PRg1toT4T5 keeps ONE empty row above its title (David 2026-12-19: the title in A1 was typed over / emptied, "put
+    # an empty row on top of it so people stop making this mistake"); rows above the first block are not in any block,
+    # so without this they were dropped (12-19: the emptied A1 and the blank row 2 vanished)
+    if a.tab == "PRg1toT4T5":
+        plan.append(("blank",))
     plan_blocks = list(blocks)
     if a.targets_block_top:  # the targets' block right after the title lines; every other block keeps its order
         tb = [b for b in plan_blocks if b["kind"] == "hop3"]
