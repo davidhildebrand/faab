@@ -10,7 +10,16 @@ fly      Gather (once, cached): every L1-L5 -> target connection for the medulla
          Aedes has: lamina synapses thinned to N_AEDES per cell (binomial), and only a fraction of the lamina axons
          labeled (random per axon). Writes figures/motion/fly/wiring_columns_fly.tsv (per type x condition) and
          wiring_columns_fly_calib.tsv (exact rate by top share and synapse count, for confidence tiers).
-Usage: wiring_columns.py fly"""
+divergence / reach   Aedes vs fly: one Aedes L1 / L5 axon spreads its Mi1-like output over its top target and the
+         ring of neighbours (~40% / ~40% / ~12% at two columns; fly 95% home).
+centroid THE POSITION RULE (David 2026-12-22: "Start with the position rule"): a cell's position = the synapse-
+         weighted centre of ALL its labeled input axons, not its top axon. Fly test with the Aedes spread put in
+         (each fly L1 / L5 -> Mi1 connection kept 42% at home, 41% shared over the 6 neighbouring Mi1, 12% over the 12
+         at ~2 columns), thinned to N_AEDES synapses, axons labeled at random: argmax vs centroid, exact / within one.
+         Aedes: per cell with labeled lamina input, the input centre and the top axon against the cell's own home
+         position on the flat chart (columns of 5.9 um), raw and with each group's mean offset removed (leave-one-
+         out), against the same cells paired at random (chance).
+Usage: wiring_columns.py fly | divergence | reach | centroid"""
 import os
 import sys
 import time
@@ -259,5 +268,136 @@ def reach(run="20261206", spacing=5.9):
     R.to_csv(os.path.join(d, "wiring_reach.tsv"), sep="\t", index=False)
 
 
+def hex_xy(h1, h2):
+    """published fly hex (neighbour steps (+-1, 0), (0, +-1), +-(1, 1)) -> planar, unit spacing"""
+    h1, h2 = np.asarray(h1, float), np.asarray(h2, float)
+    return np.c_[h1 - 0.5 * h2, (np.sqrt(3) / 2) * h2]
+
+
+def _fly_spread(F, home=0.42, ring1=0.41, ring2=0.12):
+    """the fly L1 / L5 -> Mi1 connections with the Aedes spread put in: expected (float) weights"""
+    from scipy.spatial import cKDTree
+    F = F[(F.post_type == "Mi1") & F.pre_type.isin(["L1", "L5"])].dropna(subset=["ph1", "ph2", "h1", "h2"])
+    mi = F.drop_duplicates("post")[["post", "h1", "h2"]]
+    mi = mi.drop_duplicates(["h1", "h2"])
+    xy = hex_xy(mi.h1, mi.h2)
+    tree = cKDTree(xy)
+    posts = mi.post.to_numpy()
+    rows = []
+    for (pre, ptype, ph1, ph2), g in F.groupby(["pre", "pre_type", "ph1", "ph2"]):
+        for h1, h2, w in zip(g.h1, g.h2, g.w):
+            c = hex_xy([h1], [h2])[0]
+            near = tree.query_ball_point(c, 2.1)
+            d = np.linalg.norm(xy[near] - c, axis=1)
+            r1 = [n for n, dd in zip(near, d) if 0.5 < dd < 1.5]
+            r2 = [n for n, dd in zip(near, d) if 1.5 <= dd < 2.1]
+            j0 = [n for n, dd in zip(near, d) if dd <= 0.5]
+            for js, share in ((j0, home), (r1, ring1), (r2, ring2)):
+                for j in js:
+                    rows.append((pre, ptype, ph1, ph2, posts[j], w * share / max(len(js), 1)))
+    S = pd.DataFrame(rows, columns=["pre", "pre_type", "ph1", "ph2", "post", "w"])
+    S = S.groupby(["pre", "pre_type", "ph1", "ph2", "post"]).w.sum().reset_index()
+    own = mi.set_index("post")
+    return S.join(own, on="post"), xy, mi
+
+
+def _assign(S, xy_cols, tree):
+    """per target: argmax column and centroid column (the nearest column to the weighted centre of the input axons)"""
+    S = S.assign(px=hex_xy(S.ph1, S.ph2)[:, 0], py=hex_xy(S.ph1, S.ph2)[:, 1])
+    out = []
+    for post, g in S.groupby("post"):
+        w = g.w.to_numpy(float)
+        col = g.groupby(["ph1", "ph2"]).w.sum().idxmax()
+        top = hex_xy([col[0]], [col[1]])[0]
+        cen = (g[["px", "py"]].to_numpy() * w[:, None]).sum(0) / w.sum()
+        own = hex_xy([g.h1.iloc[0]], [g.h2.iloc[0]])[0]
+        jc = tree.query(cen)[1]
+        out.append(dict(post=post, syn=w.sum(), top_err=np.linalg.norm(top - own),
+                        cen_err=np.linalg.norm(xy_cols[jc] - own), cen_dist=np.linalg.norm(cen - own)))
+    return pd.DataFrame(out)
+
+
+def centroid(run="20261206", spacing=5.9):
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(0)
+    F = gather_fly()
+    Sd, xy, mi = _fly_spread(F)
+    S1 = F[(F.post_type == "Mi1") & F.pre_type.isin(["L1", "L5"])].dropna(subset=["ph1", "ph2", "h1", "h2"])
+    S1 = S1[["pre", "pre_type", "ph1", "ph2", "post", "w"]].join(mi.set_index("post"), on="post").dropna(subset=["h1"])
+    tree = cKDTree(xy)
+    rows = []
+    for wiring, S in (("fly wiring (one to one)", S1), ("Aedes-like spread", Sd)):
+        for f in (1.0, 0.4, 0.15):
+            res = []
+            for _ in range(5 if f < 1 else 1):
+                s = S
+                if f < 1:
+                    pres = s.pre.unique()
+                    s = s[s.pre.isin(set(pres[rng.random(len(pres)) < f]))]
+                tot = s.groupby("post").w.transform("sum").to_numpy(float)
+                s = s.assign(w=rng.poisson(s.w.to_numpy(float) * N_AEDES / tot))
+                s = s[s.w > 0]
+                r = _assign(s, xy, tree)
+                res.append(r[r.syn >= 5])
+            r = pd.concat(res)
+            rows.append(dict(wiring=wiring, labeled=f, cells=int(len(r) / len(res)),
+                             argmax_exact=float((r.top_err < 0.5).mean()), centroid_exact=float((r.cen_err < 0.5).mean()),
+                             argmax_within1=float((r.top_err < 1.5).mean()), centroid_within1=float((r.cen_err < 1.5).mean()),
+                             centre_off_columns=float(r.cen_dist.median())))
+    O = pd.DataFrame(rows)
+    O.to_csv(os.path.join(run_dir("fly"), "wiring_centroid_fly.tsv"), sep="\t", index=False)
+    print(f"FLY Mi1 (L1 + L5 input, {N_AEDES} synapses per cell, cells with >= 5 labeled synapses): TOP-COLUMN rule vs "
+          "INPUT-CENTRE rule, share exactly right / within one column; median distance of the input centre from the "
+          "true column:")
+    print(O.round(2).to_string(index=False))
+
+    # ---- Aedes: input centre vs top axon vs the cell's own home position
+    d = run_dir(run)
+    C = pd.read_csv(os.path.join(d, "cells.tsv"), sep="\t", dtype={"id": str})
+    K = pd.read_csv(os.path.join(d, "clusters.tsv"), sep="\t", dtype={"cell": str})
+    H = pd.read_csv(os.path.join(d, "home_positions.tsv"), sep="\t", dtype={"cell": str}).set_index("cell")
+    S = pd.read_parquet(os.path.join(d, "syn.parquet"), columns=["pre", "post"])
+    S = S.assign(pre=S.pre.astype(str), post=S.post.astype(str))
+    lam = C[C.label.isin(LAMINA)].set_index("id").label
+    grp = K.set_index("cell").cluster.replace({"c01": "Mi1-like", "c09": "Mi1-like"})
+    A = S[S.pre.isin(lam.index) & S.post.isin(grp.index)].groupby(["pre", "post"]).size().rename("w").reset_index()
+    A = A[A.pre.isin(H.index) & A.post.isin(H.index)]
+    A[["au", "av"]] = H.loc[A.pre, ["u", "v"]].to_numpy(float)
+    out = []
+    for post, g in A.groupby("post"):
+        w = g.w.to_numpy(float)
+        if w.sum() < 5:
+            continue
+        cen = (g[["au", "av"]].to_numpy() * w[:, None]).sum(0) / w.sum()
+        top = g[["au", "av"]].to_numpy()[np.argmax(w)]
+        out.append(dict(cell=post, group=grp[post], syn=w.sum(), axons=len(g), top_share=w.max() / w.sum(),
+                        cu=cen[0], cv=cen[1], tu=top[0], tv=top[1], hu=H.u[post], hv=H.v[post]))
+    R = pd.DataFrame(out)
+    rows = []
+    for gname, s in list(R.groupby("group")) + [("all", R)]:
+        if len(s) < 15:
+            continue
+        own = s[["hu", "hv"]].to_numpy()
+        res = dict(group=gname, cells=len(s), syn=float(s.syn.median()), axons=float(s.axons.median()))
+        for rule, cols in (("centre", ["cu", "cv"]), ("top_axon", ["tu", "tv"])):
+            P = s[cols].to_numpy()
+            off = P - own
+            loo = (off.sum(0)[None] - off) / max(len(off) - 1, 1)          # the group's mean offset without the cell
+            raw = np.linalg.norm(off, axis=1) / spacing
+            cor = np.linalg.norm(off - loo, axis=1) / spacing
+            nul = np.median([np.median(np.linalg.norm(P[rng.permutation(len(P))] - own, axis=1)) / spacing
+                             for _ in range(200)])
+            res.update({f"{rule}_raw": float(np.median(raw)), f"{rule}_corrected": float(np.median(cor)),
+                        f"{rule}_within_half": float((cor < 0.5).mean()), f"{rule}_chance": float(nul)})
+        rows.append(res)
+    O2 = pd.DataFrame(rows)
+    O2.to_csv(os.path.join(d, "wiring_centroid_aedes.tsv"), sep="\t", index=False)
+    R.to_csv(os.path.join(d, "wiring_centroid_cells.tsv"), sep="\t", index=False)
+    print(f"\nAEDES (labeled L1-L5 input >= 5 synapses): distance from the cell's own home position, in columns of "
+          f"{spacing} um, median; raw, after the group's mean offset (leave-one-out), share within half a column, and "
+          "chance (same cells paired at random):")
+    print(O2.round(2).to_string(index=False))
+
+
 if __name__ == "__main__":
-    {"fly": fly, "divergence": divergence, "reach": reach}[sys.argv[1]](*sys.argv[2:])
+    {"fly": fly, "divergence": divergence, "reach": reach, "centroid": centroid}[sys.argv[1]](*sys.argv[2:])
