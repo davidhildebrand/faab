@@ -90,6 +90,10 @@ SPELL = {"stoppped": "stopped"}
 # 2026-12-09: "fix the need_extending / needs_extending ... and lock them to whatever is used in SeaTable")
 NEEDS_EXT = re.compile(r"needs?[ _-]*extend(?:ing|ed)?")
 NEEDS_EXT_DEFAULT = "needs_extending"
+# 'review', 'needs review', 'to review', 'please_review' ... -> SeaTable's 'to_review' (David 2026-12-22: "rename any
+# status 'review' or 'needs review' with 'to_review' to match the options in SeaTable")
+REVIEW = re.compile(r"(?:needs?|please|to)?[ _-]*review")
+REVIEW_WORD = "to_review"
 
 
 def seatable_needs_extending(path=None):
@@ -105,10 +109,13 @@ def seatable_needs_extending(path=None):
 
 def status_spelling(st, needs_word=NEEDS_EXT_DEFAULT):
     """a typed status in the sheet's spelling: lowercase for the known words, 'stoppped' -> 'stopped', every
-    needs-extending variant -> SeaTable's word; anything else is returned unchanged"""
+    needs-extending variant -> SeaTable's word, every review variant -> 'to_review'; anything else is returned
+    unchanged"""
     low = SPELL.get(st.strip().lower(), st.strip().lower())
     if NEEDS_EXT.fullmatch(low):
         return needs_word
+    if REVIEW.fullmatch(low):
+        return REVIEW_WORD
     return low if low in STATUSES else st
 TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe)
         "T4T5s",  # 2026-11-12, scripts/sheets/t4t5_tab.py

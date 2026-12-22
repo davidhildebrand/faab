@@ -73,7 +73,7 @@ When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "mi
 
 ## 5. Record it
 
-- **Sheet:** set the status (**proofread** when done, **review** if you would like a second look), the pr_date, and a short note if needed (for example, "backbone seems fine"). Type dates year first (26-11-07), not day first.
+- **Sheet:** set the status (**proofread** when done, **to_review** if you would like a second look), the pr_date, and a short note if needed (for example, "backbone seems fine"). Type dates year first (26-11-07), not day first.
 - **Every change gets your name.** Whenever you change a row (status, xyz, notes), put your name in proofreader and the date in pr_date, even for a small change such as marking an orphan fragment "stopped". Unsigned changes can't be followed up.
 - **SeaTable:** if the cell is missing, add it with the [minimal annotation](README#minimal-annotation). If it is there, update its status and add your initials as proofreader (and as annotator if you also labeled it). Then write "added" in the sheet's SeaTable column.
 - **Checking:** the checker sets the status to **checked** and fills in chk_date and checker.
@@ -84,7 +84,7 @@ When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "mi
 |---|---|
 | NEW | not started yet |
 | in progress | someone is working on it (see proofreader) |
-| review | proofread, but a second look is requested |
+| to_review | proofread, but a second look is requested (SeaTable's word; the update turns "review" or "needs review" into it) |
 | adequate | the backbone is proofread |
 | proofread | proofread after twig capture (the small branches attached as well) |
 | checked | finished and checked by a second person |

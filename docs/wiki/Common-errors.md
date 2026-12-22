@@ -83,7 +83,7 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 
 **What it means.** The same cell is on several rows with different statuses, and one of them is a word the update does not know, usually a typo. Differences between known statuses are not reported: the update settles those by itself.
 
-**How to fix it.** Correct the word on the row the bot names. Use one of the statuses in the [Proofreading example](Proofreading-guide#statuses-in-the-sheet) (NEW, in progress, review, proofread, checked, adequate, stopped) or one of [SeaTable's statuses](README#statuses), spelled exactly.
+**How to fix it.** Correct the word on the row the bot names. Use one of the statuses in the [Proofreading example](Proofreading-guide#statuses-in-the-sheet) (NEW, in progress, to_review, proofread, checked, adequate, stopped) or one of [SeaTable's statuses](README#statuses), spelled exactly.
 
 ### Conflicting proofreader (different people on one cell)
 
