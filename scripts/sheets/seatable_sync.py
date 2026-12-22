@@ -70,6 +70,7 @@ import numpy as np
 import openpyxl
 import pandas as pd
 from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import column_index_from_string
 
 from faab import synsnap
 from faab.clients.cave import client as cave_client, throttle
@@ -304,8 +305,19 @@ def people_initials(wb, B, rows, roster=None):
 def clear_fill(wb, B, colors):
     """a one-off removal of fill colors from the tracking tabs (David 2026-12-05: "Get rid of green highlighting if it
     doesn't serve a clear purpose anymore"); SynCutouts keeps its top-4 light green (David asked for it 2026-12-01).
-    One log line per row"""
-    want = {c.upper() if len(c) == 8 else "FF" + c.upper().lstrip("#") for c in colors}
+    One log line per row. An entry 'RGB:TAB:COLS' limits the removal to those column letters of one tab (David
+    2026-12-22: the light blue in columns B and X of PRg1toT4T5 has no purpose, column A's path mark stays:
+    FFCCE8F8:PRg1toT4T5:B,X)"""
+    def rgb(c):
+        return c.upper() if len(c) == 8 else "FF" + c.upper().lstrip("#")
+    rules = []                                     # (color, tab or None, set of column numbers or None)
+    for spec in colors:
+        col, *rest = spec.split(":")
+        tab_only = rest[0] if rest else None
+        cols = ({column_index_from_string(x.strip()) for x in rest[1].split(",")}
+                if len(rest) > 1 else None)
+        rules.append((rgb(col), tab_only, cols))
+    want = {r[0] for r in rules}
     n_rows = 0
     for tab in TABS:
         if tab == CUTOUTS_TAB or tab not in wb.sheetnames:
@@ -313,7 +325,9 @@ def clear_fill(wb, B, colors):
         ws = wb[tab]
         for row in ws.iter_rows():
             hit = [c for c in row if c.fill is not None and c.fill.fill_type == "solid"
-                   and isinstance(c.fill.fgColor.rgb, str) and c.fill.fgColor.rgb.upper() in want]
+                   and isinstance(c.fill.fgColor.rgb, str)
+                   and any(c.fill.fgColor.rgb.upper() == k and (t is None or t == tab) and (cs is None or c.column in cs)
+                           for k, t, cs in rules)]
             if hit:
                 old = sorted({c.fill.fgColor.rgb for c in hit})
                 for c in hit:
@@ -365,7 +379,8 @@ def main():
     ap.add_argument("--no-stale-notes", action="store_true", help="skip faab.partners.stale_notes (no nucleus lookup)")
     ap.add_argument("--export", nargs="*", default=[], help="tabs exported even when this run did not change them")
     ap.add_argument("--clear-fill", nargs="+", default=[], metavar="RGB",
-                    help="remove these fill colors (e.g. FFD9EAD3) from the tracking tabs, not SynCutouts (one-off)")
+                    help="remove these fill colors (e.g. FFD9EAD3) from the tracking tabs, not SynCutouts (one-off); "
+                         "RGB:TAB:COLS limits it to those columns of one tab (e.g. FFCCE8F8:PRg1toT4T5:B,X)")
     ap.add_argument("--baseline", help="David's backup the update started from: a tab identical to it there is not "
                                        "exported (David 2026-11-29: \"Don't export if unchanged\")")
     ap.add_argument("--hold-status", action=argparse.BooleanOptionalAction, default=True,
