@@ -455,6 +455,197 @@ def cartridges(run="20261206", merge_um=2.0):
               f"{v.to_top_um.median():.1f}")
 
 
+FLY_EXTRA = ["L3", "L4", "L5", "R7y", "R7p", "R7d", "R8y", "R8p", "R8d", "R7", "R8", "C2", "T1", "Lawf1", "Lawf2"]
+
+
+def fly_fetch():
+    """THE FLY CONTROL, data (neuPrint optic-lobe:v1.1, not CAVE; serial, PAUSE apart): in the cached 30 um patch of
+    trunks.fly_fetch (522 skeletons: L1, L2, C3, Mi1, Mi4, Mi9, Tm1, Tm2, Tm9, Tm20 of 57 columns) add the other
+    fibers that pass the distal medulla from / to the lamina in those columns (FLY_EXTRA: L3-L5, R7, R8, C2, T1; Lawf
+    where they have a column), and for every pool cell its synapse counts in the lamina (roiInfo LA(R) pre / post)
+    and in all. -> figures/motion/fly/cartridge_cells.tsv (id, type, hex1, hex2, out_LA, in_LA, out_all, in_all),
+    skeletons added to trunk_skels.pkl"""
+    from fly_gather import PAUSE, nc
+    d = run_dir("fly")
+    p = os.path.join(d, "trunk_skels.pkl")
+    cache = pickle.load(open(p, "rb"))
+    cc = pd.read_csv(os.path.join(d, "col_cells.tsv"), sep="\t").set_index("id")
+    have = [i for i in cache["skel"] if i in cc.index]
+    cols = set(zip(cc.hex1[have].astype(int), cc.hex2[have].astype(int)))
+    c = nc()
+    time.sleep(PAUSE)
+    types = sorted(set(cc.type[have])) + FLY_EXTRA
+    Q = c.fetch_custom(f"MATCH (n:Neuron) WHERE n.type IN {types} RETURN n.bodyId AS id, n.type AS type, "
+                       "n.assignedOlHex1 AS hex1, n.assignedOlHex2 AS hex2, n.pre AS out_all, n.post AS in_all, "
+                       "n.roiInfo AS roi")
+    Q = Q.dropna(subset=["hex1", "hex2"])
+    Q = Q[[(int(a), int(b)) in cols for a, b in zip(Q.hex1, Q.hex2)]].copy()
+    roi = Q.roi.map(lambda t: json.loads(t).get("LA(R)", {}) if isinstance(t, str) else (t or {}).get("LA(R)", {}))
+    Q["out_LA"] = roi.map(lambda r: r.get("pre", 0)).astype(int)
+    Q["in_LA"] = roi.map(lambda r: r.get("post", 0)).astype(int)
+    Q = Q.drop(columns="roi")
+    Q.to_csv(os.path.join(d, "cartridge_cells.tsv"), sep="\t", index=False)
+    print(f"fly patch: {len(cols)} columns, {len(Q)} pool cells: " + ", ".join(f"{k} {v}" for k, v in Q.type.value_counts().items()))
+    todo = [int(i) for i in Q.id if int(i) not in cache["skel"]]
+    for k, i in enumerate(todo):
+        time.sleep(PAUSE)
+        try:
+            s = c.fetch_skeleton(i, format="pandas")
+            cache["skel"][i] = pd.DataFrame({"node": s.rowId.to_numpy(), "parent": s.link.to_numpy(),
+                                             "x": s.x.to_numpy() * TR.FLY_NM, "y": s.y.to_numpy() * TR.FLY_NM,
+                                             "z": s.z.to_numpy() * TR.FLY_NM, "radius": s.radius.to_numpy() * TR.FLY_NM})
+        except Exception as e:
+            print(f"  skeleton {i} failed: {str(e)[:80]}", flush=True)
+        if (k + 1) % 50 == 0 or k + 1 == len(todo):
+            print(f"  skeletons {k + 1} / {len(todo)}", flush=True)
+            pickle.dump(cache, open(p, "wb"))
+    pickle.dump(cache, open(p, "wb"))
+    print(f"  cached {p} ({len(cache['skel'])} skeletons)")
+
+
+def _fly_crossings(d):
+    """every pool cell that crosses both distal depths: position at depth 0.10 (p1, p2, um in the patch plane), the
+    sideways step to depth 0.16, and the cell's type / column / synapse counts (cartridge_cells.tsv)"""
+    import ct1_terminals as CT
+    F, _ = TR.fly_homes()
+    cache = pickle.load(open(os.path.join(d, "trunk_skels.pkl"), "rb"))
+    Q = pd.read_csv(os.path.join(d, "cartridge_cells.tsv"), sep="\t").set_index("id")
+    c0 = np.asarray(cache["centre"], float)
+    cref = CT.slide(F, c0[None], 0.5)[0]
+    a = F.normal(cref[None])[0]
+    e1 = np.cross(a, [0, 0, 1.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(a, e1)
+    pos = {}
+    for dep in DEPTHS:
+        s = float((CT.slide(F, c0[None], dep)[0] - cref) @ a)
+        for cell, sk in cache["skel"].items():
+            if cell not in Q.index:
+                continue
+            N = sk[["x", "y", "z"]].to_numpy(float)
+            idx = pd.Series(np.arange(len(sk)), index=sk.node.to_numpy())
+            par = idx.reindex(sk.parent.to_numpy()).to_numpy()
+            ok = ~np.isnan(par)
+            i, j, rad = np.where(ok)[0], par[ok].astype(int), sk.radius.to_numpy()
+            hh = (N - cref) @ a - s
+            x = np.where(hh[i] * hh[j] < 0)[0]
+            if not len(x):
+                continue
+            kk = x[int(np.argmax(rad[i[x]] + rad[j[x]]))]
+            t = hh[i[kk]] / (hh[i[kk]] - hh[j[kk]])
+            pt = N[i[kk]] + t * (N[j[kk]] - N[i[kk]]) - cref
+            pos[(cell, dep)] = (float(pt @ e1), float(pt @ e2))
+    rows = []
+    for cell in Q.index:
+        if (cell, DEPTHS[0]) in pos and (cell, DEPTHS[1]) in pos:
+            p, q = pos[(cell, DEPTHS[0])], pos[(cell, DEPTHS[1])]
+            rows.append(dict(cell=cell, p1=p[0], p2=p[1], side_step=float(np.hypot(p[0] - q[0], p[1] - q[1]))))
+    R = pd.DataFrame(rows).join(Q, on="cell")
+    return R
+
+
+def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=()):
+    """THE FLY CONTROL, test: the Aedes pipeline on the fly patch, against the published columns.
+    Fibers = cells whose skeleton crosses BOTH distal depths (0.10, 0.16; thickest crossing, <= 3 um sideways). Label-
+    free selection as in Aedes: reaches the lamina (>= 5 sites in LA(R)) and feed-forward (< 50% of outputs in the
+    lamina, >= 20 outputs). Bundles = average-linkage clusters of the depth-0.10 positions, cut at the dip of the pair
+    distances, >= 3 fibers. Scored with the published columns (never used to find the bundles): a bundle is PURE when
+    all its fibers are of one column; a column is FOUND when a pure bundle holds most of its selected fibers.
+    Wiring (figures/motion/fly/wiring_lamina.parquet: L1-L5 -> medulla types): a cell's top bundle = the bundle of its
+    own published column? Degraded runs: keep = share of fibers kept at random (unsegmented axons), noise = um of
+    position jitter. Returns a dict of the scores"""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.ndimage import gaussian_filter1d
+    d = run_dir("fly")
+    rng = np.random.default_rng(seed)
+    pf = os.path.join(d, "cartridge_fly_fibers.tsv")
+    if os.path.exists(pf):
+        R = pd.read_csv(pf, sep="\t")
+    else:
+        R = _fly_crossings(d)
+        R.to_csv(pf, sep="\t", index=False)
+    R = R[(R.side_step <= 3.0) & (np.hypot(R.p1, R.p2) <= TR.FLY_R)]
+    R["flow"] = np.where(R.out_LA + R.in_LA < 5, "", np.where(R.out_all < 20, "fragment", np.where(
+        R.out_LA >= 0.5 * R.out_all, "centrifugal", "feedforward")))
+    if not quiet:
+        print(f"FLY control: {len(R)} fibers cross both depths within the patch; by type and label-free class:")
+        print("   " + pd.crosstab(R.type, R.flow.replace("", "no lamina sites")).to_string().replace("\n", "\n   "))
+    # The fly volume holds only part of the lamina (LA(R) sites on 31 of 57 L1, 26 L2, 19 L3, 0 L5 / C2 / C3 here;
+    # L4, R7, R8 have no published column), so the label-free rule cannot select there. Where the lamina IS in the
+    # volume it agrees with the types (every L1 / L2 / L3 with lamina sites is feed-forward, T1 has no outputs), so
+    # the selection is emulated BY TYPE: the feed-forward lamina fibers with a column = L1, L2, L3, L5; `also` lets
+    # other fibers in (C2, C3, T1: what a leaky selection would add).
+    G = R[R.type.isin(["L1", "L2", "L3", "L5", *also])].copy()
+    if keep < 1.0:
+        G = G[rng.random(len(G)) < keep]
+    if noise > 0:
+        G[["p1", "p2"]] = G[["p1", "p2"]].to_numpy() + rng.normal(0, noise, (len(G), 2))
+    Qp = G[["p1", "p2"]].to_numpy(float)
+    pr = cKDTree(Qp).query_pairs(12.0, output_type="ndarray")
+    dd = np.linalg.norm(Qp[pr[:, 0]] - Qp[pr[:, 1]], axis=1)
+    h, ed = np.histogram(dd, bins=np.arange(0, 12.01, 0.25))
+    ctr = 0.5 * (ed[1:] + ed[:-1])
+    hs = gaussian_filter1d(h / np.maximum(ctr, 0.1), 1.5)
+    w = (ctr > 1.0) & (ctr < 5.0)
+    cut = float(ctr[w][np.argmin(hs[w])])
+    G["b"] = fcluster(linkage(Qp, "average"), cut, "distance")
+    G["col"] = list(zip(G.hex1.astype(int), G.hex2.astype(int)))
+    big = G.groupby("b").filter(lambda s: len(s) >= 3)
+    Bn = big.groupby("b").agg(n=("cell", "size"), cols=("col", "nunique"), col=("col", lambda s: s.value_counts().index[0]),
+                              p1=("p1", "mean"), p2=("p2", "mean"))
+    pure = Bn[Bn.cols == 1]
+    inner = {c for c, g in G.groupby("col") if np.hypot(g.p1.mean(), g.p2.mean()) <= TR.FLY_R - 6}
+    percol = G[G.col.isin(inner)].groupby("col").size()
+    found = 0
+    for c, n in percol.items():
+        m = big[(big.col == c)].b.value_counts()
+        if len(m) and m.index[0] in pure.index and m.iloc[0] > 0.5 * n:
+            found += 1
+    nn = cKDTree(Bn[["p1", "p2"]].to_numpy()).query(Bn[["p1", "p2"]].to_numpy(), k=2)[0][:, 1] if len(Bn) > 2 else [np.nan]
+    # wiring
+    Wl = pd.read_parquet(os.path.join(d, "wiring_lamina.parquet"))
+    b_of = big.set_index("cell").b
+    bcol = Bn.col
+    S = Wl[Wl.pre.isin(b_of.index)].dropna(subset=["h1", "h2"])
+    S = S.assign(b=S.pre.map(b_of).to_numpy())
+    Wb = S.groupby(["post", "post_type", "h1", "h2", "b"]).w.sum().reset_index()
+    tot = Wb.groupby("post").w.sum()
+    top = Wb.sort_values("w", ascending=False).drop_duplicates("post")
+    top = top[top.post.map(tot) >= 5]
+    top = top[np.array([(int(x), int(y)) in inner for x, y in zip(top.h1, top.h2)], dtype=bool)]
+    top = top[top.post_type.isin(["Mi1", "Mi9", "C3", "T1", "Tm1", "Tm2", "Tm9", "Tm20"])]
+    right = np.array([bcol[b] == (int(x), int(y)) for b, x, y in zip(top.b, top.h1, top.h2)])
+    out = dict(keep=keep, noise=noise, fibers=len(G), cut=cut, bundles=len(Bn), pure=float((Bn.cols == 1).mean()) if len(Bn) else np.nan,
+               inner_columns=len(percol), found=found / max(len(percol), 1), spacing=float(np.median(nn)),
+               wired_cells=len(top), wiring_exact=float(right.mean()) if len(top) else np.nan,
+               share_top=float((top.w / top.post.map(tot)).median()) if len(top) else np.nan)
+    if not quiet:
+        print(f"   feed-forward lamina-reaching fibers: {len(G)} ({G.type.value_counts().to_dict()})")
+        print("   pair density per ring area by distance (relative): " + " ".join(f"{c:.1f}:{v / hs.max():.2f}" for c, v in zip(ctr[1::2], hs[1::2])))
+        print(f"   cut {cut:.2f} um; bundles of >= 3: {len(Bn)}, pure (one column) {out['pure']:.2f}, fibers per bundle "
+              f"median {Bn.n.median():.0f}; nearest bundle {out['spacing']:.2f} um; inner columns {len(percol)}, found as one "
+              f"pure bundle {out['found']:.2f}")
+        print(f"   WIRING: {len(top)} columnar cells of inner columns with >= 5 synapses from bundle members: top bundle = "
+              f"own published column {out['wiring_exact']:.2f}; share of lamina input from the top bundle {out['share_top']:.2f}")
+    return out
+
+
+def fly_degraded():
+    """the fly control at Aedes-like quality: a share of the fibers missing, positions jittered (5 seeds each)"""
+    rows = []
+    for keep, noise, also in ((1.0, 0.0, ()), (0.8, 0.0, ()), (0.6, 0.0, ()), (0.4, 0.0, ()), (1.0, 0.5, ()),
+                              (1.0, 1.0, ()), (0.6, 0.5, ()), (0.6, 1.0, ()), (1.0, 0.0, ("C2", "C3", "T1")),
+                              (0.6, 0.5, ("C2", "C3", "T1"))):
+        r = pd.DataFrame([fly(keep, noise, seed, quiet=True, also=also)
+                          for seed in range(5 if (keep < 1 or noise > 0) else 1)]).mean(numeric_only=True)
+        r["leak"] = "+".join(also)
+        rows.append(r)
+    O = pd.DataFrame(rows)
+    O.to_csv(os.path.join(run_dir("fly"), "cartridge_fly_degraded.tsv"), sep="\t", index=False)
+    print(O[["keep", "noise", "leak", "fibers", "cut", "bundles", "pure", "found", "spacing", "wired_cells", "wiring_exact", "share_top"]]
+          .round(2).to_string(index=False))
+
+
 def lamina_dir(run="20261206"):
     """Direction of the lamina-reaching fibers (David 2026-12-23 hid three 'likely non-LMC cells' in the bundle link:
     two had ~80% of their OUTPUTS in the lamina and ~70% of their inputs in the medulla = centrifugal, medulla ->
@@ -563,4 +754,4 @@ def link(run="20261206", tile=None, n_bundles=12, gap=15.0):
 if __name__ == "__main__":
     {"tiles": tiles, "fetch": fetch, "profiles": profiles, "bundles": bundles,
      "lamina_reach": lamina_reach, "lamina_dir": lamina_dir, "cartridges": cartridges,
-     "link": link}[sys.argv[1]](*sys.argv[2:])
+     "link": link, "fly_fetch": fly_fetch, "fly": fly, "fly_degraded": fly_degraded}[sys.argv[1]](*sys.argv[2:])
