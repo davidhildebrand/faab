@@ -7,8 +7,8 @@ neighbouring tiles and counted as two columns (21 of 24 typed lamina cells on th
 A shell = all voxels whose distance to the outer face of the ME_R mesh (the faces that look toward the lamina, the
 largest connected patch of them) is within THICK / 2 of a level, and that lie under the face, not around its rim
 (inward distance >= RIM x distance). One continuous surface per level: no tiles, no merging, no double counting.
-Levels: 4, 7 and 10 um (the flat slabs' centres sat a median 5 and 9 um below the face; typed lamina axons thin
-out past ~12 um).
+Levels: 1, 4, 7 and 10 um (the flat slabs' centres sat a median 5 and 9 um below the face; typed lamina axons
+thin out past ~12 um; 1 um was added later the same day: David 2026-12-23, "Go ahead with the shallower shell.").
 
 fetch     every storage chunk a shell crosses is read ONCE from cloud storage (no CAVE) and masked to the three
           shells; the distance is computed on a grid of nodes (GRID voxels apart) and interpolated. Per supervoxel
@@ -18,24 +18,28 @@ fetch     every storage chunk a shell crosses is read ONCE from cloud storage (n
           rest with batched read-only get_roots calls CAVE_GAP s apart (on an error wait 180 s, one retry, stop).
 profiles  per level: a profile = touching supervoxels of one root; centroid, area, in-plane long / short axis
           (across the local shell normal), span of the shell's thickness. -> shell_profiles.parquet
-fibers    a fiber = a trunk-like profile at the reference level REF = 4 um (the L1 / L2 axons end below it), followed
-          to the same root's trunk-like profiles at 7 and 10 um where the local step field (median step of the 30
+fibers    a fiber = a trunk-like profile at the reference level REF = 4 um, followed up to 1 um and down to 7 and
+          10 um through the same root's trunk-like profiles where the local step field (median step of the 30
           nearest one-to-one links) puts them (misfit <= LINK um); then the synaptic sites per root
           (cartridges.root_sites, local snapshot) and the direction of flow (as cartridges.lamina_reach). Uses ALL
           segments. -> shell_fibers.parquet
-columns   feed-forward lamina-reaching fibers (`select`: a root's main profile + its other profiles that run
-          deeper), average-linkage clusters of their positions at REF over the whole shell at once, cut at the dip
-          of the pair distances (cartridges.accept); labels only check. Writes shell_columns.tsv,
-          shell_column_members.tsv, shell_several.tsv (roots that are a fiber of two or more columns) and the wiring
-          of the run's medulla cells, shell_wiring.tsv.
+columns   feed-forward lamina-reaching fibers (`select`: the incoming axons = profiles followed up to the 1 um
+          shell, else a root's main profile), average-linkage clusters of their positions at REF over the whole
+          shell at once, cut at the dip of the pair distances (cartridges.accept); labels only check. Writes
+          shell_columns.tsv, shell_column_members.tsv, shell_several.tsv (roots that are a fiber of two or more
+          columns) and the wiring of the run's medulla cells, shell_wiring.tsv.
 link      Spelunker link: every column centre as a short line, the fibers of the columns nearest one point.
-RESULT 2026-12-23 (run 20261206; 2,907 chunks, 72 get_roots calls, no failures): 660 columns (1 / 2 / 3+ fibers: 118 /
-105 / 437), no hole, no tile pattern; the columns hold together at 7 and 10 um (fibers of one column 1.9 um apart,
-of neighbouring columns 7.2 um); typed L1-L5 in a column 615 of 739; repeated type in 16% of typed columns; roots in
-two or more columns 136 (47 of them >= 8 um apart; flat tiles: 269 / 203). Of the 24 typed cells on the flat 'split
-list' the 3 with two medulla arbors are found again, 19 of the 21 with one arbor are gone. OPEN: the count. In the
-well-typed region only ~0.64 of the columns hold a typed L3 or L4, columns of >= 3 fibers / with >= 3 typed types lie
-5.5-5.7 um apart against 5.0 um for all: about a third of the 660 are small extra bundles (singles, pairs).
+RESULT 2026-12-23 (run 20261206; 4,892 chunks and 98 get_roots calls in two reads, no failures): 622 columns (1 / 2 /
+3+ fibers: 126 / 89 / 407), even map, no hole, no tile pattern, none closer than 3 um; the columns hold together at
+the other three levels (fibers of one column 1.5-1.8 um apart, of neighbouring columns 6.8-7.6 um); typed L1-L5 in a
+column 634 of 739 (L1 83 / 116); a repeated type in 16% of typed columns; roots in two or more columns 42 (flat
+tiles: 269). Of the 24 typed cells on the flat 'split list' none of the 21 with one medulla arbor is left.
+WHY 4 um AND NOT 1 um: at 1 um more typed cells are caught (672 / 739, L1 100 / 116) but neighbouring columns are
+not yet apart (a repeated type in 29% of typed columns, 565 columns). WHY THE 1 um SHELL: at 4 um a lamina cell has
+branches of its terminal as well as its axon; only the axon comes down from 1 um (without it 136-472 roots sat in
+several columns). COUNT: the 1 um and 4 um columns agree one to one for 84-89%; where one 1 um column maps onto two
+4 um columns and both are typed, 28 of 32 pairs share a type = two real columns, so over-splitting is rare. Open:
+the 126 single-fiber and 89 two-fiber columns cannot be checked that way.
 Usage: cartridge_shell.py fetch | profiles | fibers | columns | link  [RUN]"""
 import glob
 import json
@@ -55,7 +59,8 @@ from common import run_dir  # noqa: E402
 import trunks as TR  # noqa: E402
 import cartridges as CT  # noqa: E402
 
-LEVELS = (4.0, 7.0, 10.0)   # um below the outer face of the ME_R mesh
+LEVELS = (1.0, 4.0, 7.0, 10.0)   # um below the outer face of the ME_R mesh (1 um added 2026-12-23: above the
+#                                  L1 terminals, to tell an axon coming in from a branch of a terminal)
 REF = 4.0                   # the level the columns are found at (the L1 / L2 axons end below it)
 THICK = 1.0                 # um, thickness of a shell
 RIM = 0.8                   # inward distance / distance: under the face, not around its rim
@@ -142,43 +147,43 @@ def _face_pairs(a, b):
     return TR.pairs_of(a[1][ia], b[1][ib])
 
 
-def _parts_dir(d):
-    p = os.path.join(d, "shell_parts")
+def _parts_dir(d, name="shell_parts"):
+    p = os.path.join(d, name)
     os.makedirs(p, exist_ok=True)
     return p
 
 
-def read_shells(d, vol, res, off, cs, limit=None, start=0):
+def read_shells(d, vol, res, off, cs, limit=None, start=0, levels=LEVELS, parts_name="shell_parts"):
     """reads the chunks; block files in shell_parts/ (block_NNNN.pkl: per level sv, stat, pairs of its chunks;
     edge.pkl: the open chunk faces + the chunks done + counts). Returns the list of block files. limit / start: read
     only `limit` chunks from position `start` of the list (a test)."""
     um = res / 1000.0
     dep = Depth()
     o = dep.o
-    lo_um, hi_um = dep.P.min(0) - (max(LEVELS) + 2), dep.P.max(0) + (max(LEVELS) + 2)
+    lo_um, hi_um = dep.P.min(0) - (max(levels) + 2), dep.P.max(0) + (max(levels) + 2)
     k0 = np.floor((lo_um / um - off) / cs).astype(int)
     k1 = np.floor((hi_um / um - off) / cs).astype(int)
     G = np.stack(np.meshgrid(*[np.arange(k0[k], k1[k] + 1) for k in range(3)], indexing="ij"), -1).reshape(-1, 3)
     hd = 0.5 * np.linalg.norm(cs * um)
     dd, rim = dep((off + (G + 0.5) * cs) * um)
     near = np.zeros(len(G), bool)
-    for L in LEVELS:
+    for L in levels:
         near |= np.abs(dd - L) <= THICK / 2 + hd
     near &= rim > -2 * hd
     todo = [tuple(int(x) for x in g) for g in G[near]]            # sorted by i, then j, then k
-    parts = _parts_dir(d)
+    parts = _parts_dir(d, parts_name)
     ep = os.path.join(parts, "edge.pkl")
     st = pickle.load(open(ep, "rb")) if os.path.exists(ep) else dict(
-        done=set(), edge={}, read=0, skipped=0, failed=[], vox={L: 0 for L in LEVELS}, bg={L: 0 for L in LEVELS}, blocks=0)
+        done=set(), edge={}, read=0, skipped=0, failed=[], vox={L: 0 for L in levels}, bg={L: 0 for L in levels}, blocks=0)
     print(f"chunks that may cross a shell: {len(todo):,} (of {len(G):,} around the face); done before {len(st['done']):,}",
           flush=True)
     nodes = [np.arange(0, cs[k] + 1, GRID[k]) for k in range(3)]
-    acc = {L: dict(sv=[], stat=[], pairs=[]) for L in LEVELS}
+    acc = {L: dict(sv=[], stat=[], pairs=[]) for L in levels}
     t0, n_new = time.time(), 0
 
     def save_block():
         out = {}
-        for L in LEVELS:
+        for L in levels:
             a = acc[L]
             out[L] = dict(sv=np.concatenate(a["sv"]) if a["sv"] else np.zeros(0, np.int64),
                           stat=np.vstack(a["stat"]) if a["stat"] else np.zeros((0, NST)),
@@ -198,7 +203,7 @@ def read_shells(d, vol, res, off, cs, limit=None, start=0):
         dn, rn = dep(ng.reshape(-1, 3))
         dn, rn = dn.reshape(ng.shape[:3]), rn.reshape(ng.shape[:3])
         # a voxel is within 0.41 um of a node; the distance changes by <= 1 per um, the rim measure by <= 1.8
-        cross = [L for L in LEVELS if ((np.abs(dn - L) <= THICK / 2 + 0.45) & (rn > -0.8)).any()]
+        cross = [L for L in levels if ((np.abs(dn - L) <= THICK / 2 + 0.45) & (rn > -0.8)).any()]
         st["done"].add((i, j, k))
         n_new += 1
         if not cross:
@@ -259,7 +264,7 @@ def read_shells(d, vol, res, off, cs, limit=None, start=0):
         save_block()
     print(f"chunks read {st['read']:,}, not crossed {st['skipped']:,}, failed {len(st['failed'])} {st['failed'][:5]}; "
           + "; ".join(f"level {L:.0f} um: {st['vox'][L] * TR.VOXVOL / THICK:,.0f} um2, background "
-                      f"{st['bg'][L] / max(st['vox'][L], 1):.1%}" for L in LEVELS), flush=True)
+                      f"{st['bg'][L] / max(st['vox'][L], 1):.1%}" for L in levels), flush=True)
     return sorted(glob.glob(os.path.join(parts, "block_*.pkl"))), st
 
 
@@ -274,21 +279,25 @@ def fetch(run="20261206"):
     when = synsnap.Snapshot(auto_refresh=False, log=lambda *_: None).tags().set_index("tag").loc[tag].timestamp.to_pydatetime()
     client = caveclient.CAVEclient(DATASTACK)
     t_all = time.time()
-    if os.path.exists(p):
-        cache = pickle.load(open(p, "rb"))
+    cache = pickle.load(open(p, "rb")) if os.path.exists(p) else {
+        "levels": {}, "sv2root": {}, "tag": tag, "when": when, "failed": [], "area": {}, "background": {}}
+    missing = tuple(L for L in LEVELS if L not in cache["levels"])
+    if not missing:
         print(f"shells already read ({p}); naming only", flush=True)
     else:
         vol = CloudVolume(client.info.segmentation_source(), use_https=True, agglomerate=False, progress=False,
                           fill_missing=True, bounded=False, mip=1)
         res = np.array(vol.resolution, float)
         off, cs = np.array(vol.meta.voxel_offset(1), int), np.array(vol.meta.chunk_size(1), int)
-        print(f"shells {LEVELS} um below the outer face, {THICK:.0f} um thick; roots asked at checkpoint {tag} "
-              f"({when:%Y-%m-%d %H:%M} UTC)", flush=True)
-        blocks, st = read_shells(d, vol, res, off, cs)
-        cache = {"levels": {}, "sv2root": {}, "tag": tag, "when": when, "failed": st["failed"],
-                 "area": {L: st["vox"][L] * TR.VOXVOL / THICK for L in LEVELS},
-                 "background": {L: st["bg"][L] / max(st["vox"][L], 1) for L in LEVELS}}
-        for L in LEVELS:
+        print(f"shells {missing} um below the outer face, {THICK:.0f} um thick (held already: "
+              f"{sorted(cache['levels'])}); roots asked at checkpoint {tag} ({when:%Y-%m-%d %H:%M} UTC)", flush=True)
+        # the first read keeps its blocks in shell_parts/; levels added later get a folder of their own
+        name = "shell_parts" if not cache["levels"] else "shell_parts_" + "_".join(f"{L:.0f}" for L in missing)
+        blocks, st = read_shells(d, vol, res, off, cs, levels=missing, parts_name=name)
+        cache["failed"] = list(cache.get("failed", [])) + list(st["failed"])
+        for L in missing:
+            cache["area"][L] = st["vox"][L] * TR.VOXVOL / THICK
+            cache["background"][L] = st["bg"][L] / max(st["vox"][L], 1)
             sv, stat, prs = [], [], []
             for b in blocks:
                 one = pickle.load(open(b, "rb"))[L]
@@ -303,6 +312,7 @@ def fetch(run="20261206"):
             cache["levels"][L] = dict(sv=svk, stat=S.to_numpy(float)[keep], pairs=P)
             print(f"  level {L:.0f} um: {len(S):,} supervoxels, {len(svk):,} of >= {MIN_SV} voxels, {len(P):,} touching "
                   f"pairs among those", flush=True)
+        cache["old_used"] = False
         pickle.dump(cache, open(p, "wb"))
     sv2root = cache["sv2root"]
     allsv = np.unique(np.concatenate([cache["levels"][L]["sv"] for L in LEVELS]))
@@ -455,7 +465,7 @@ def links(a, b, full=False):
 def fibers(run="20261206", ref=REF):
     """-> shell_fibers.parquet: one row per fiber = a trunk-like profile at the reference level `ref`, with the same
     root's trunk-like profiles at the other levels where a link fits the local step field (misfit <= LINK um; chains
-    4 -> 7 -> 10). Columns: root, label, group, kind, x, y, z (at ref), levels (how many levels the chain holds, 1 =
+    1 -> 4 -> 7 -> 10). Columns: root, label, group, kind, x, y, z (at ref), levels (how many levels the chain holds, 1 =
     seen at ref only), misfit (largest of its links), area2 (mean cross-section), x4.. / x7.. / x10.. (its place at each
     level), dx, dy, dz (unit direction, deeper; the shell normal for a fiber seen at one level), slant_deg, the site
     counts and flow. Two profiles of one root within DEDUP um at ref are one fiber (pieces of a terminal arbor): the
@@ -466,15 +476,17 @@ def fibers(run="20261206", ref=REF):
     d = run_dir(run)
     P = pd.read_parquet(os.path.join(d, "shell_profiles.parquet"))
     t = trunk(P)
+    ref = float(ref)
     lv = sorted(LEVELS)
     T = [t[t.level == L].reset_index(drop=True) for L in lv]
-    Lu, su = links(T[0], T[1])
-    Ld, sd = links(T[1], T[2])
-    print(f"trunk-like profiles at {lv[0]:.0f} / {lv[1]:.0f} / {lv[2]:.0f} um: " + " / ".join(f"{len(x):,}" for x in T)
-          + f"; links that fit the local step (<= {LINK} um): {lv[0]:.0f}-{lv[1]:.0f} um {len(Lu):,} (step {su:.1f} um), "
-          f"{lv[1]:.0f}-{lv[2]:.0f} um {len(Ld):,} (step {sd:.1f} um)")
-    ch = Lu.rename(columns={"ia": "i0", "ib": "i1", "misfit": "m01"}).merge(
-        Ld.rename(columns={"ia": "i1", "ib": "i2", "misfit": "m12"}), on="i1", how="outer")
+    LK = [links(T[j], T[j + 1]) for j in range(len(lv) - 1)]
+    print("trunk-like profiles at " + " / ".join(f"{L:.0f}" for L in lv) + " um: " + " / ".join(f"{len(x):,}" for x in T)
+          + f"; links that fit the local step (<= {LINK} um): " + ", ".join(
+              f"{lv[j]:.0f}-{lv[j + 1]:.0f} um {len(lk):,} (step {st_:.1f} um)" for j, (lk, st_) in enumerate(LK)))
+    ch = None
+    for j, (lk, _) in enumerate(LK):
+        one = lk.rename(columns={"ia": f"i{j}", "ib": f"i{j + 1}", "misfit": f"m{j}"})
+        ch = one if ch is None else ch.merge(one, on=f"i{j}", how="outer")
     k = lv.index(float(ref))
     col = f"i{k}"
     ch = ch[ch[col].notna()]
@@ -496,7 +508,8 @@ def fibers(run="20261206", ref=REF):
     F["levels"] = (~np.isnan(A)).sum(0)
     F["area2"] = np.nanmean(A, axis=0)
     F["area_ref"] = A[k]
-    F["misfit"] = ch[["m01", "m12"]].max(axis=1).to_numpy()
+    F["misfit"] = ch[[f"m{j}" for j in range(len(lv) - 1)]].max(axis=1).to_numpy()
+    F["ref"] = ref
     first = np.full((len(F), 3), np.nan)
     last = np.full((len(F), 3), np.nan)
     for L in lv:
@@ -551,16 +564,29 @@ def fibers(run="20261206", ref=REF):
 
 def select(F, need=0, max_misfit=None):
     """the fibers the columns are built from: feed-forward and lamina-reaching, and
-      need = 0 (default)  the root's MAIN profile at the reference level (the one followed over the most levels, then
-                          the largest) + any other profile of the root that is itself followed deeper (>= 2 levels)
+      need = 0 (default)  the INCOMING AXONS: profiles at the reference level that are followed UP to the shallowest
+                          shell (1 um, above the terminals); for a root with none, its main profile (the one
+                          followed over the most levels, then the largest). If the reference level is the shallowest:
+                          the main profile + the root's others that run deeper.
       need = 1 / 2 / 3    every profile seen at >= that many levels
-    Why 'main': at 4 um a lamina cell has more trunk-like profiles than its axon: branches of its terminal arbor,
-    often in the neighbouring columns (typed L1: 1.3 further profiles > 6 um from the main one per cell, L3-L5 0.4;
-    4-22% of them run deeper, against 43-92% of the main ones). Taking them all puts one cell in several columns
-    (470 roots, 161 of them typed) and blurs the columns."""
+    Why: at 4 um a lamina cell has more trunk-like profiles than its axon: branches of its terminal arbor, often
+    in the neighbouring columns (typed L1: 1.3 further profiles > 6 um from the main one per cell, L3-L5 0.4).
+    Taking them all puts one cell in several columns (472 roots) and blurs the columns; the 1 um shell tells the
+    axon that comes in from a branch (roots in several columns 42). Scored 2026-12-23, tmp/shell_variants4.py:
+    reference 1 um itself finds more typed cells (672 / 739) but joins neighbouring columns there (a repeated type
+    in 29% of typed columns against 16%)."""
     F = F.sort_values(["levels", "area_ref"], ascending=False)
     main = ~F.duplicated("root")
-    m = (F.n_LA >= 5) & (F.flow == "feedforward") & ((main | (F.levels >= 2)) if need == 0 else (F.levels >= need))
+    top = f"x{min(LEVELS):.0f}"
+    if need == 0 and top in F and float(F.ref.iloc[0]) != min(LEVELS):
+        up = F[top].notna()
+        has_up = F.root.map(F[up].groupby("root").size()).fillna(0) > 0
+        pick = up | (main & ~has_up)
+    elif need == 0:
+        pick = main | (F.levels >= 2)
+    else:
+        pick = F.levels >= need
+    m = (F.n_LA >= 5) & (F.flow == "feedforward") & pick
     if max_misfit is not None:
         m &= F.misfit.isna() | (F.misfit <= max_misfit)
     return F[m].sort_index().reset_index().rename(columns={"index": "fi"})
@@ -585,10 +611,11 @@ def columns(run="20261206", need=0, max_misfit=None, min_n=1, spacing=6.0):
     need = int(need)
     max_misfit = None if max_misfit in (None, "None", "") else float(max_misfit)
     F = pd.read_parquet(os.path.join(d, "shell_fibers.parquet"))
+    ref = float(F.ref.iloc[0]) if "ref" in F else REF
     X = ["x", "y", "z"]
     G = select(F, need, max_misfit)
     Q = G[X].to_numpy(float)
-    how = "a root's main profile + its other profiles that run deeper" if need == 0 else f"seen at >= {need} levels"
+    how = "incoming axons: followed up to the shallowest shell, else a root's main profile" if need == 0 else f"seen at >= {need} levels"
     print(f"feed-forward lamina-reaching fibers ({how}): {len(G):,} of "
           f"{G.root.nunique():,} roots ({G.kind.value_counts().to_dict()}; levels {G.levels.value_counts().sort_index().to_dict()})")
     lab, cut, dip, (ctr, hs) = cluster(Q, min_n, spacing)
@@ -612,6 +639,7 @@ def columns(run="20261206", need=0, max_misfit=None, min_n=1, spacing=6.0):
     BX = B[X].to_numpy(float)
     nn = cKDTree(BX).query(BX, k=2)[0][:, 1]
     B["nearest_um"] = nn
+    B["ref"] = ref
     B.to_csv(os.path.join(d, "shell_columns.tsv"), sep="\t", index=False)
     M[["column", "root", "label", "kind", "group", "levels", "x", "y", "z", "area2", "several"]].to_csv(
         os.path.join(d, "shell_column_members.tsv"), sep="\t", index=False)
@@ -648,7 +676,7 @@ def columns(run="20261206", need=0, max_misfit=None, min_n=1, spacing=6.0):
     for L in sorted(LEVELS):
         cols = [f"x{L:.0f}", f"y{L:.0f}", f"z{L:.0f}"]
         m = G[(G.column > 0) & G[cols[0]].notna()]
-        if L == REF or len(m) < 50:
+        if L == ref or len(m) < 50:
             continue
         Qm = m[cols].to_numpy(float)
         prs = cKDTree(m[X].to_numpy(float)).query_pairs(9.0, output_type="ndarray")
@@ -667,10 +695,10 @@ def columns(run="20261206", need=0, max_misfit=None, min_n=1, spacing=6.0):
           f"/ 4+ columns {(sv.n_columns == 2).sum()} / {(sv.n_columns == 3).sum()} / {(sv.n_columns >= 4).sum()}; apart "
           f"< 8 um {(sv.apart_um < 8).sum()}, 8-20 um {((sv.apart_um >= 8) & (sv.apart_um < 20)).sum()}, >= 20 um "
           f"{(sv.apart_um >= 20).sum()} -> shell_several.tsv")
-    wiring(d, B, M)
+    wiring(d, B, M, ref)
 
 
-def wiring(d, B, M):
+def wiring(d, B, M, ref=REF):
     """the run's medulla cells (shape groups) by the columns: synapses from the columns' member fibers (roots in
     several columns left out), the top column and its share; and the column nearest to the cell's own trunk at the
     middle level (3D distance on one shell). -> shell_wiring.tsv"""
@@ -690,7 +718,7 @@ def wiring(d, B, M):
     ncol = W.groupby("post").size()
     P = pd.read_parquet(os.path.join(d, "shell_profiles.parquet"))
     t = trunk(P)
-    t = t[(t.group != "") & (t.level == REF)].sort_values("area_um2", ascending=False).drop_duplicates("root")
+    t = t[(t.group != "") & (t.level == ref)].sort_values("area_um2", ascending=False).drop_duplicates("root")
     tpos = t.assign(root=t.root.astype(str)).set_index("root")[X]
     tree, cols = cKDTree(B[X].to_numpy(float)), B.column.to_numpy()
     rows = []
@@ -708,7 +736,7 @@ def wiring(d, B, M):
     Wc = pd.DataFrame(rows)
     Wc.to_csv(os.path.join(d, "shell_wiring.tsv"), sep="\t", index=False)
     rng = np.random.default_rng(0)
-    print(f"cells with >= 5 synapses from column members: {len(Wc):,}; with a trunk at {REF:.0f} um "
+    print(f"cells with >= 5 synapses from column members: {len(Wc):,}; with a trunk at {ref:.0f} um "
           f"{int(Wc.to_nearest_um.notna().sum()):,}")
     print("group      cells  syn  share from the top column  columns giving | with a trunk: top = nearest to the "
           "trunk (chance), top among the 3 nearest")
@@ -738,6 +766,7 @@ def link(run="20261206", n_columns=12, at=None, gap=15.0):
     d = run_dir(run)
     B = pd.read_csv(os.path.join(d, "shell_columns.tsv"), sep="\t")
     M = pd.read_csv(os.path.join(d, "shell_column_members.tsv"), sep="\t")
+    ref = float(B.ref.iloc[0]) if "ref" in B else REF
     if at:
         c0 = np.array([float(v) for v in at.split(",")])
     else:                                    # where the typed lamina axons are: a column with >= 4 typed types
@@ -774,7 +803,7 @@ def link(run="20261206", n_columns=12, at=None, gap=15.0):
         lines.append([[int(v) for v in p0], [int(v) for v in p1]])
     home = np.round(b[X].to_numpy(float).mean(0) * 1000 / VIEW).astype(int)
     spec = {"neurons": neurons,
-            "annotations": [{"name": f"all {len(B)} column centers (6 um along the fibers, {REF:.0f} um below the medulla face)",
+            "annotations": [{"name": f"all {len(B)} column centers (6 um along the fibers, {ref:.0f} um below the medulla face)",
                              "color": "#FFFFFF", "lines": lines}],
             "meshes": [{"kind": "OL", "segments": ["21", "22", "23", "24"]}], "layout": "xy-3d", "image": True,
             "position": [int(v) for v in home], "scale": 9000, "compact": True, "select": neurons[0]["name"]}
