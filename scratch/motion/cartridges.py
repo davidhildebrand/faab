@@ -181,7 +181,30 @@ def through_fibers(P, T):
     return m[m.side_step <= THROUGH]
 
 
-def bundles(run="20261206", select="reach", area=None):
+def accept(Q, cut, min_n=3, d_min=0.0):
+    """bundle labels for the fiber positions Q [n, 2]: average-linkage clusters cut at `cut`; clusters of >= 3 fibers
+    are bundles; with min_n 2 or 1 the smaller clusters are taken too, pairs before singles, but only when their centre
+    is >= d_min from every bundle already taken (so a stray fiber of a found column does not become a second column).
+    Returns labels, 0 = not in a bundle. (2026-12-23, to raise coverage: with >= 3 required, a column with 4-7 fibers
+    is lost as soon as a few are missing - the fly with 60% of its fibers kept finds 19% of its columns.)"""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    Q = np.asarray(Q, float)
+    if len(Q) == 0:
+        return np.zeros(0, int)
+    lab = fcluster(linkage(Q, "average"), cut, "distance") if len(Q) > 1 else np.array([1])
+    size = np.bincount(lab)
+    cen = {b: Q[lab == b].mean(0) for b in np.unique(lab)}
+    ok = [b for b in cen if size[b] >= 3]
+    for k in (2, 1):
+        if min_n > k:
+            break
+        for b in sorted((b for b in cen if size[b] == k), key=lambda b: tuple(cen[b])):
+            if not ok or np.min(np.linalg.norm(np.array([cen[x] for x in ok]) - cen[b], axis=1)) >= d_min:
+                ok.append(b)
+    return np.where(np.isin(lab, ok), lab, 0)
+
+
+def bundles(run="20261206", select="reach", area=None, min_n=1, spacing=6.0):
     """LABEL-FREE fascicles of the distal medulla. Uses all segments. select='reach' (default since 2026-12-22): fibers
     that run through both depths (sideways step <= 3 um) and REACH THE LAMINA (>= 5 synaptic sites in LA_R;
     cartridges_fibers.parquet from lamina_reach: 99% of labeled lamina axons, 2% of medulla-group trunks).
@@ -238,12 +261,9 @@ def bundles(run="20261206", select="reach", area=None):
     rows, mem = [], []
     for tile, g in G.groupby("tile"):
         g = g.reset_index(drop=True)
-        if len(g) < 3:
-            continue
-        lab = fcluster(linkage(g[["p1", "p2"]].to_numpy(float), "average"), cut, "distance")
-        g["b"] = lab
+        g["b"] = accept(g[["p1", "p2"]].to_numpy(float), cut, int(min_n), 0.7 * float(spacing))
         for b, s in g.groupby("b"):
-            if len(s) < 3:
+            if b == 0:
                 continue
             bid = f"{tile}:{b}"
             rows.append(dict(bundle=bid, tile=tile, n=len(s), p1=s.p1.mean(), p2=s.p2.mean(), x=s.x.mean(), y=s.y.mean(),
@@ -255,7 +275,8 @@ def bundles(run="20261206", select="reach", area=None):
     M = pd.concat(mem)
     inb = set(zip(M.tile, M.root))
     F["in_bundle"] = [(t, r) in inb for t, r in zip(F.tile, F.root)]
-    print(f"label-free bundles (>= 3 thick through fibers): {len(B):,} in {B.tile.nunique()} tiles; fibers per bundle "
+    print(f"label-free bundles (>= {int(min_n)} fibers; by size {B.n.clip(upper=3).value_counts().sort_index().to_dict()}): "
+          f"{len(B):,} in {B.tile.nunique()} tiles; fibers per bundle "
           f"median {B.n.median():.0f}; a fiber {B.radius.median():.2f} um from its bundle's centre (median)")
     print("CHECKS with labels (not used to find the bundles):")
     for k, g in F.groupby("kind"):
@@ -544,7 +565,7 @@ def _fly_crossings(d):
     return R
 
 
-def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=()):
+def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=(), min_n=3, spacing=7.7):
     """THE FLY CONTROL, test: the Aedes pipeline on the fly patch, against the published columns.
     Fibers = cells whose skeleton crosses BOTH distal depths (0.10, 0.16; thickest crossing, <= 3 um sideways). Label-
     free selection as in Aedes: reaches the lamina (>= 5 sites in LA(R)) and feed-forward (< 50% of outputs in the
@@ -588,19 +609,20 @@ def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=()):
     hs = gaussian_filter1d(h / np.maximum(ctr, 0.1), 1.5)
     w = (ctr > 1.0) & (ctr < 5.0)
     cut = float(ctr[w][np.argmin(hs[w])])
-    G["b"] = fcluster(linkage(Qp, "average"), cut, "distance")
+    G["b"] = accept(Qp, cut, int(min_n), 0.7 * float(spacing))
     G["col"] = list(zip(G.hex1.astype(int), G.hex2.astype(int)))
-    big = G.groupby("b").filter(lambda s: len(s) >= 3)
+    big = G[G.b > 0]
     Bn = big.groupby("b").agg(n=("cell", "size"), cols=("col", "nunique"), col=("col", lambda s: s.value_counts().index[0]),
                               p1=("p1", "mean"), p2=("p2", "mean"))
     pure = Bn[Bn.cols == 1]
     inner = {c for c, g in G.groupby("col") if np.hypot(g.p1.mean(), g.p2.mean()) <= TR.FLY_R - 6}
     percol = G[G.col.isin(inner)].groupby("col").size()
-    found = 0
+    found = split = 0
     for c, n in percol.items():
         m = big[(big.col == c)].b.value_counts()
         if len(m) and m.index[0] in pure.index and m.iloc[0] > 0.5 * n:
             found += 1
+        split += int(len(m) > 1)                      # the column's fibers sit in two or more bundles
     nn = cKDTree(Bn[["p1", "p2"]].to_numpy()).query(Bn[["p1", "p2"]].to_numpy(), k=2)[0][:, 1] if len(Bn) > 2 else [np.nan]
     # wiring
     Wl = pd.read_parquet(os.path.join(d, "wiring_lamina.parquet"))
@@ -616,7 +638,8 @@ def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=()):
     top = top[top.post_type.isin(["Mi1", "Mi9", "C3", "T1", "Tm1", "Tm2", "Tm9", "Tm20"])]
     right = np.array([bcol[b] == (int(x), int(y)) for b, x, y in zip(top.b, top.h1, top.h2)])
     out = dict(keep=keep, noise=noise, fibers=len(G), cut=cut, bundles=len(Bn), pure=float((Bn.cols == 1).mean()) if len(Bn) else np.nan,
-               inner_columns=len(percol), found=found / max(len(percol), 1), spacing=float(np.median(nn)),
+               inner_columns=len(percol), found=found / max(len(percol), 1), split=split / max(len(percol), 1),
+               min_n=int(min_n), spacing=float(np.median(nn)),
                wired_cells=len(top), wiring_exact=float(right.mean()) if len(top) else np.nan,
                share_top=float((top.w / top.post.map(tot)).median()) if len(top) else np.nan)
     if not quiet:
@@ -631,19 +654,22 @@ def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=()):
 
 
 def fly_degraded():
-    """the fly control at Aedes-like quality: a share of the fibers missing, positions jittered (5 seeds each)"""
+    """the fly control at Aedes-like quality: a share of the fibers missing, positions jittered (5 seeds each), for
+    bundles of >= 3 fibers and with pairs / single fibers taken too (accept: >= 0.7 spacings from a taken bundle).
+    pure = bundles holding one column; found = columns whose fibers are mostly in one pure bundle; split = columns
+    whose fibers sit in two or more bundles (a column counted twice)"""
     rows = []
-    for keep, noise, also in ((1.0, 0.0, ()), (0.8, 0.0, ()), (0.6, 0.0, ()), (0.4, 0.0, ()), (1.0, 0.5, ()),
-                              (1.0, 1.0, ()), (0.6, 0.5, ()), (0.6, 1.0, ()), (1.0, 0.0, ("C2", "C3", "T1")),
-                              (0.6, 0.5, ("C2", "C3", "T1"))):
-        r = pd.DataFrame([fly(keep, noise, seed, quiet=True, also=also)
-                          for seed in range(5 if (keep < 1 or noise > 0) else 1)]).mean(numeric_only=True)
-        r["leak"] = "+".join(also)
-        rows.append(r)
+    for min_n in (3, 2, 1):
+        for keep, noise, also in ((1.0, 0.0, ()), (0.8, 0.0, ()), (0.6, 0.0, ()), (0.4, 0.0, ()), (1.0, 1.0, ()),
+                                  (0.6, 0.5, ()), (0.6, 1.0, ()), (0.6, 0.5, ("C2", "C3", "T1"))):
+            r = pd.DataFrame([fly(keep, noise, seed, quiet=True, also=also, min_n=min_n)
+                              for seed in range(5 if (keep < 1 or noise > 0) else 1)]).mean(numeric_only=True)
+            r["leak"] = "+".join(also)
+            rows.append(r)
     O = pd.DataFrame(rows)
     O.to_csv(os.path.join(run_dir("fly"), "cartridge_fly_degraded.tsv"), sep="\t", index=False)
-    print(O[["keep", "noise", "leak", "fibers", "cut", "bundles", "pure", "found", "spacing", "wired_cells", "wiring_exact", "share_top"]]
-          .round(2).to_string(index=False))
+    print(O[["min_n", "keep", "noise", "leak", "fibers", "bundles", "pure", "found", "split", "wired_cells",
+             "wiring_exact", "share_top"]].round(2).to_string(index=False))
 
 
 def lamina_dir(run="20261206"):
