@@ -785,8 +785,12 @@ def check(rows, notes=None, off=(), history=None, today=None):
 
 
 def words(statuses):
-    """status texts -> the set of their words, lowercase ('Adequate; needs_extending' -> {'adequate', 'needs_extending'})"""
-    return {w.strip().lower() for x in statuses for w in re.split(r"[;,]", str(x or "")) if w.strip()}
+    """status texts -> the set of their words, lowercase ('Adequate; needs_extending' -> {'adequate', 'needs_extending'});
+    review spellings and combined statuses with a review part read as {'to_review'}, on both sides, as the sheet
+    update writes them (faab.partners.reconcile.status_words; 2026-12-23: SeaTable's 'to review' and 'adequate;
+    to_review' were reported against the sheet's 'to_review')"""
+    from faab.partners.reconcile import status_words
+    return status_words("; ".join(str(x or "") for x in statuses))
 
 
 def people_lookup(pm):

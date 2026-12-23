@@ -90,9 +90,18 @@ def rank(st):
     return RANK.index("review") if "review" in t else len(RANK)  # 'needs review by KT'; NEW / NEW-DUP / candidate last
 
 
+REVIEW_WORD = re.compile(r"(?:needs?|please|to)?[ _-]*review")
+
+
 def status_words(text):
-    """a status cell as the set of its words, lowercase ('Adequate; needs_extending' -> {'adequate', 'needs_extending'})"""
-    return {w.strip().lower() for w in re.split(r"[;,]", s(text)) if w.strip()}
+    """a status cell as the set of its words, lowercase ('Adequate; needs_extending' -> {'adequate', 'needs_extending'}).
+    Every review spelling is 'to_review' ('to review', 'needs review'), and a status with a review part is just
+    {'to_review'} (David 2026-12-22: 'adequate; to_review' -> 'to_review'), on the sheet's side and on SeaTable's, so
+    the update's own spelling fix never reads as a conflict (2026-12-23: SeaTable 'to review' / 'adequate; to_review'
+    against the sheet's 'to_review' were reported by the bot)"""
+    w = {x.strip().lower() for x in re.split(r"[;,]", s(text)) if x.strip()}
+    w = {"to_review" if REVIEW_WORD.fullmatch(x) else x for x in w}
+    return {"to_review"} if "to_review" in w else w
 
 
 def status_agrees(sheet, seatable):

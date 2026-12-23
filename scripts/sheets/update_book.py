@@ -79,6 +79,8 @@ def main():
                     help="renumber the right-side PR groups nobody has worked on by distance from PR group 1 (one-off)")
     ap.add_argument("--clear-fill", nargs="+", default=[], metavar="RGB",
                     help="seatable_sync.py removes these fill colors from the tracking tabs, not SynCutouts (one-off)")
+    ap.add_argument("--drop", nargs="+", default=[], metavar="TAB:ROOT",
+                    help="seatable_sync.py removes the rows of TAB on that root (root_id_orig or root_id_curr; one-off)")
     ap.add_argument("--renumber-also", nargs="+", default=[], metavar="N",
                     help="with --renumber-prs: these worked-on groups too, unless a SeaTable note names their number")
     ap.add_argument("--hold-status", action=argparse.BooleanOptionalAction, default=True,
@@ -142,6 +144,8 @@ def main():
         args += ["--edits", a.edits]
     if a.clear_fill:
         args += ["--clear-fill", *a.clear_fill]
+    if a.drop:
+        args += ["--drop", *a.drop]
     args.append("--hold-status" if a.hold_status else "--no-hold-status")
     run("seatable_sync", args, stamp)
 

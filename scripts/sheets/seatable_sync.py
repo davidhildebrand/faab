@@ -302,6 +302,39 @@ def people_initials(wb, B, rows, roster=None):
     return n_people, sorted(unknown)
 
 
+def drop_rows(wb, B, specs):
+    """one-off row removals (David 2026-12-22: "remove both non-T4/T5 rows from T4T5s in the next update"): each
+    'TAB:ROOT' removes every row of TAB whose root_id_orig or root_id_curr is ROOT; references to them are dropped from
+    tracked_in (faab.partners.reconcile.delete_rows). One log line per row"""
+    import collections
+    from faab.partners.reconcile import delete_rows
+    want = collections.defaultdict(set)
+    for spec in specs:
+        tab, root = spec.split(":")
+        want[tab].add(root.strip())
+    drop, rec_of = {}, collections.defaultdict(lambda: None)
+    for tab, roots in want.items():
+        ws, hdr, found = wb[tab], None, set()
+        for r in range(1, ws.max_row + 1):
+            vals = [s(ws.cell(r, cc).value) for cc in range(1, ws.max_column + 1)]
+            if "root_id_curr" in vals:
+                hdr = {n: j for j, n in enumerate(vals) if n}
+                continue
+            ids = {vals[hdr[k]] for k in ("root_id_orig", "root_id_curr") if hdr and k in hdr}
+            if roots & ids:
+                found |= roots & ids
+                drop.setdefault(tab, set()).add(r)
+                B.log.append(dict(tab=tab, row=r, column="row", old=vals[hdr["root_id_curr"]], new="",
+                                  why="row removed (--drop, one-off)"))
+                B.touched.add(tab)
+        if roots - found:
+            print(f"  --drop: no {tab} row for {sorted(roots - found)}")
+    if drop:
+        delete_rows(wb, B, drop, rec_of)
+    print(f"rows removed (--drop): {({t: len(v) for t, v in drop.items()})}")
+    return drop
+
+
 def clear_fill(wb, B, colors):
     """a one-off removal of fill colors from the tracking tabs (David 2026-12-05: "Get rid of green highlighting if it
     doesn't serve a clear purpose anymore"); SynCutouts keeps its top-4 light green (David asked for it 2026-12-01).
@@ -378,6 +411,8 @@ def main():
     ap.add_argument("--sizes")
     ap.add_argument("--no-stale-notes", action="store_true", help="skip faab.partners.stale_notes (no nucleus lookup)")
     ap.add_argument("--export", nargs="*", default=[], help="tabs exported even when this run did not change them")
+    ap.add_argument("--drop", nargs="+", default=[], metavar="TAB:ROOT",
+                    help="one-off: remove the rows of TAB whose root_id_orig or root_id_curr is ROOT (after the collapse)")
     ap.add_argument("--clear-fill", nargs="+", default=[], metavar="RGB",
                     help="remove these fill colors (e.g. FFD9EAD3) from the tracking tabs, not SynCutouts (one-off); "
                          "RGB:TAB:COLS limits it to those columns of one tab (e.g. FFCCE8F8:PRg1toT4T5:B,X)")
@@ -697,6 +732,10 @@ def main():
 
         reconcile(wb, B, rows, cell_of, sizes, yellow, recount=recount, latest_of=latest_of, recount_out=recount_out,
                   seatable_status=seatable_status, keep_status=(lambda cell: cell in held) if held else None)
+
+    # --- one-off row removals (after the collapse, so no later step uses the old row numbers)
+    if a.drop:
+        drop_rows(wb, B, a.drop)
 
     # --- left-eye PRs section
     if a.left_rows:
