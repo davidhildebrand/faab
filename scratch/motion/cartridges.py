@@ -10,7 +10,11 @@ tiles    tile centres: a grid on the flat chart (aedes_map: Isomap of the Mi1-li
 fetch    per tile x depth: read the slab from cloud storage (no CAVE), keep supervoxels of >= MIN_SV voxels; then name
          them with batched read-only get_roots at the run's checkpoint, CAVE_GAP s apart (on an error wait 180 s, one
          retry, then stop; the cache keeps what is done, a rerun goes on). -> cartridges.pkl
-Usage: cartridges.py tiles RUN | fetch RUN"""
+Then: profiles -> lamina_reach (follow: each tile's own fitted step between its two slabs; root_sites) -> bundles ->
+cartridges (merge_bundles: by SIDEWAYS distance; split list; wiring). restack TILE puts a tile's second slab under
+its first when the two do not overlap (then fetch again).
+Usage: cartridges.py tiles | restack RUN TILE | fetch | profiles | lamina_reach | bundles | cartridges | link |
+       fly_fetch | fly | fly_degraded"""
 import json
 import os
 import pickle
@@ -68,6 +72,30 @@ def tiles(run="20261206"):
     print(f"{T.tile.nunique()} tiles x {len(DEPTHS)} depths = {len(T)} slabs of {TR.SIZE:.0f} x {TR.SIZE:.0f} x "
           f"{TR.THICK:.0f} um (grid every {STEP:.0f} um on the flat chart) -> cartridges_tiles.tsv")
     return T
+
+
+def restack(run="20261206", tile=None, step=5.0):
+    """Put a tile's second slab directly under its first: centre = first centre + `step` um along the first slab's
+    axis, same frame. For a tile whose two slabs do not overlap (2026-12-23: tile 31_-6, the slab 'at depth 0.16' lay
+    24 um to the side of the one at 0.10, so only half the tile could be followed). Rewrites the row in
+    cartridges_tiles.tsv and drops the slab from the cache; `fetch` then reads it again."""
+    d = run_dir(run)
+    p = os.path.join(d, "cartridges_tiles.tsv")
+    T = pd.read_csv(p, sep="\t")
+    i0 = T.index[(T.tile == tile) & (T.depth == DEPTHS[0])][0]
+    i1 = T.index[(T.tile == tile) & (T.depth == DEPTHS[1])][0]
+    old = T.loc[i1, ["cx", "cy", "cz"]].to_numpy(float)
+    c = T.loc[i0, ["cx", "cy", "cz"]].to_numpy(float) + float(step) * T.loc[i0, ["ax", "ay", "az"]].to_numpy(float)
+    T.loc[i1, ["cx", "cy", "cz"]] = c
+    for k in ["ax", "ay", "az", "e1x", "e1y", "e1z", "e2x", "e2y", "e2z"]:
+        T.loc[i1, k] = T.loc[i0, k]
+    T.to_csv(p, sep="\t", index=False)
+    pk = os.path.join(d, "cartridges.pkl")
+    cache = pickle.load(open(pk, "rb"))
+    had = cache["slabs"].pop((tile, float(DEPTHS[1])), None) is not None
+    pickle.dump(cache, open(pk, "wb"))
+    print(f"tile {tile}: second slab moved {np.linalg.norm(c - old):.1f} um to {step} um under the first; cached slab "
+          f"{'dropped' if had else 'was not cached'}; now run fetch")
 
 
 def fetch(run="20261206"):
@@ -181,6 +209,90 @@ def through_fibers(P, T):
     return m[m.side_step <= THROUGH]
 
 
+def follow(P, T):
+    """Every root with a trunk-like profile at EITHER depth of a tile, one row per (tile, root), placed in the tile's
+    depth-0.10 slab (2026-12-23). The tile axis is not used: the fibers run 10-35 degrees off it, and where the two
+    slabs were not stacked along the fibers the old rule (sideways step from the axis <= 3 um) lost most fibers = the
+    'hole' in the middle of the map. Instead each tile gets its OWN step: a robust affine map from the slab position to
+    the 3D displacement between a root's profiles at the two depths, fitted on the roots with one profile at each.
+      seen 'both'  the pair of profiles that fits the step best; position = its depth-0.10 profile; side_step = the
+                   misfit (um)
+      seen '0.10'  only there (mostly at a tile edge, the fiber leaves the second slab): its largest profile
+      seen '0.16'  only there: its largest profile moved back by the fitted step (about 1 um less exact)"""
+    t = P[(P.span >= TR.TRUNK["span"]) & (P.area_um2 >= TR.TRUNK["area"])]
+    X, Xb = ["x", "y", "z"], ["x_b", "y_b", "z_b"]
+    keep = ["tile", "root", "label", "group", "seen", "side_step", "area2", "p1", "p2", "x", "y", "z", "dx", "dy", "dz"]
+    nan3 = dict(dx=np.nan, dy=np.nan, dz=np.nan)
+    out = []
+    for tile, g in t.groupby("tile"):
+        r0 = T[(T.tile == tile) & (T.depth == DEPTHS[0])].iloc[0]
+        c0 = r0[["cx", "cy", "cz"]].to_numpy(float)
+        e1, e2 = r0[["e1x", "e1y", "e1z"]].to_numpy(float), r0[["e2x", "e2y", "e2z"]].to_numpy(float)
+        a, b = g[g.depth == DEPTHS[0]], g[g.depth == DEPTHS[1]]
+        m = a.merge(b[["root", "x", "y", "z", "p1", "p2", "area_um2"]], on="root", suffixes=("", "_b"))
+        Cb = None
+        if len(m):
+            dv = m[Xb].to_numpy(float) - m[X].to_numpy(float)
+            Q = np.c_[np.ones(len(m)), m.p1.to_numpy(float), m.p2.to_numpy(float)]
+            Qb = np.c_[np.ones(len(m)), m.p1_b.to_numpy(float), m.p2_b.to_numpy(float)]
+            one = (m.groupby("root").root.transform("size") == 1).to_numpy()
+            C = np.zeros((3, 3))
+            C[0] = np.median(dv[one] if one.any() else dv, axis=0)
+            for thr in (6.0, 4.0, 3.0, 2.0, 1.5, 1.5):
+                w = one & (np.linalg.norm(dv - Q @ C, axis=1) <= thr)
+                if w.sum() < 20:
+                    break
+                C, *_ = np.linalg.lstsq(Q[w], dv[w], rcond=None)
+                Cb, *_ = np.linalg.lstsq(Qb[w], dv[w], rcond=None)
+            m = m.assign(side_step=np.linalg.norm(dv - Q @ C, axis=1), area2=0.5 * (m.area_um2 + m.area_um2_b),
+                         seen="both", dx=dv[:, 0], dy=dv[:, 1], dz=dv[:, 2])
+            out.append(m.sort_values("side_step").drop_duplicates("root")[keep])
+        big = lambda s: s.sort_values("area_um2", ascending=False).drop_duplicates("root")  # noqa: E731
+        ao = big(a[~a.root.isin(b.root)])
+        out.append(ao.assign(side_step=np.nan, area2=ao.area_um2, seen=f"{DEPTHS[0]:.2f}", **nan3)[keep])
+        bo = big(b[~b.root.isin(a.root)])
+        if Cb is not None and len(bo):
+            Xp = bo[X].to_numpy(float) - np.c_[np.ones(len(bo)), bo.p1.to_numpy(float), bo.p2.to_numpy(float)] @ Cb
+            bo = bo.assign(x=Xp[:, 0], y=Xp[:, 1], z=Xp[:, 2], p1=(Xp - c0) @ e1, p2=(Xp - c0) @ e2, side_step=np.nan,
+                           area2=bo.area_um2, seen=f"{DEPTHS[1]:.2f}", **nan3)
+            bo = bo[(bo.p1.abs() <= TR.SIZE / 2 + 3) & (bo.p2.abs() <= TR.SIZE / 2 + 3)]
+            out.append(bo[keep])
+    return pd.concat(out, ignore_index=True)
+
+
+SITES = ["out_LA", "in_LA", "out_ME", "in_ME", "out_all", "in_all"]
+
+
+def root_sites(d, roots, tag):
+    """per root: output and input sites in LA_R, in ME_R and in all, from the local synapse snapshot at the run's
+    checkpoint (no CAVE) and faab.ol_meshes. Kept in cartridges_root_sites.parquet, only new roots are counted."""
+    from faab import ol_meshes, synsnap
+    from common import VOX
+    p = os.path.join(d, "cartridges_root_sites.parquet")
+    have = pd.read_parquet(p) if os.path.exists(p) else pd.DataFrame(columns=["root"] + SITES)
+    need = sorted(set(int(r) for r in roots) - set(have.root.astype(np.int64)))
+    print(f"roots: {len(set(roots)):,}; site counts kept {len(have):,}; to count {len(need):,}", flush=True)
+    if need:
+        S = synsnap.Snapshot(auto_refresh=False, log=lambda *_: None)
+        when = S.tags().set_index("tag").loc[tag].timestamp
+        N = pd.DataFrame(0, index=pd.Index(need, name="root"), columns=SITES)
+        for i in range(0, len(need), 2000):
+            part = need[i:i + 2000]
+            for side, word in (("pre", "out"), ("post", "in")):
+                df = S.synapses(**{side: part}, when=when, positions=True)
+                reg = np.asarray(ol_meshes.assign(df[[f"{side}_x", f"{side}_y", f"{side}_z"]].to_numpy(float) * VOX))
+                r = df[f"{side}_root"].to_numpy(np.int64)
+                for col, mask in ((f"{word}_LA", reg == "LA_R"), (f"{word}_ME", reg == "ME_R"), (f"{word}_all", None)):
+                    c = pd.Series(r if mask is None else r[mask]).value_counts()
+                    N.loc[c.index, col] = c.to_numpy()
+            print(f"  {min(i + 2000, len(need)):,} / {len(need):,} roots", flush=True)
+            if (i // 2000) % 5 == 4:
+                pd.concat([have, N.iloc[:i + 2000].reset_index()], ignore_index=True).to_parquet(p, index=False)
+        have = pd.concat([have, N.reset_index()], ignore_index=True)
+        have.to_parquet(p, index=False)
+    return have.assign(root=have.root.astype(np.int64)).set_index("root")[SITES].astype(int)
+
+
 def accept(Q, cut, min_n=3, d_min=0.0):
     """bundle labels for the fiber positions Q [n, 2]: average-linkage clusters cut at `cut`; clusters of >= 3 fibers
     are bundles; with min_n 2 or 1 the smaller clusters are taken too, pairs before singles, but only when their centre
@@ -222,7 +334,11 @@ def bundles(run="20261206", select="reach", area=None, min_n=1, spacing=6.0):
     T = pd.read_csv(os.path.join(d, "cartridges_tiles.tsv"), sep="\t")
     if select == "reach":
         F = pd.read_parquet(os.path.join(d, "cartridges_fibers.parquet"))
-        F = F[F.side_step <= 3.0].copy()
+        # Only fibers seen at BOTH depths that fit the tile's own step. The ones seen at one depth (mostly at slab
+        # edges) or with a larger misfit are NOT on the bundles: 12-16% lie within 1.5 um of a bundle centre, as many
+        # as uniform random points (15%), typed lamina axons included (2026-12-23, tmp/cartridge_extra_fibers.py);
+        # with them in, the pair distances lose their dip and neighbouring columns merge.
+        F = F[(F.seen == "both") & (F.side_step <= 3.0)].copy()
     else:
         F = through_fibers(P, T)
         F["kind"] = np.where(F.label.isin(LAM), "lamina", np.where(F.group != "", "medulla group", "unlabeled"))
@@ -337,58 +453,53 @@ def bundles(run="20261206", select="reach", area=None, min_n=1, spacing=6.0):
 
 
 def lamina_reach(run="20261206"):
-    """Per root of every through fiber (any thickness): its synaptic sites (pre and post) by neuropil, from the local
-    synapse snapshot at the run's checkpoint (the roots were named there; no CAVE) and faab.ol_meshes. A fiber that
-    REACHES THE LAMINA (sites in LA_R) is a lamina-cartridge fiber (L1-L5, R7 / R8 and, as in the fly, C2 / C3 / T1 /
-    Lawf): the label-free stand-in for 'lamina axon'. -> cartridges_fibers.parquet (tile, root, kind, area2,
-    side_step, p1, p2, x, y, z, n_LA, n_ME, n_all)"""
-    from faab import ol_meshes, synsnap
-    from common import VOX
+    """The fiber table. Every root with a trunk-like profile at either depth of a tile (`follow`), with its synaptic
+    sites by neuropil (`root_sites`: local snapshot at the run's checkpoint, the roots were named there; no CAVE).
+    A fiber that REACHES THE LAMINA (n_LA >= 5 sites in LA_R) is a lamina-cartridge fiber (L1-L5, R7 / R8 and, as in
+    the fly, C2 / C3 / T1 / Lawf): the label-free stand-in for 'lamina axon'. Its direction (David 2026-12-23 hid
+    three 'likely non-LMC cells' in the bundle link: two had ~80% of their OUTPUTS in the lamina = centrifugal, medulla
+    -> lamina, like the fly's C2 / C3 / Lawf; one was a small fragment) is `flow`:
+      'feedforward'  lamina -> medulla (an LMC or a photoreceptor): outputs in LA_R < 50% of its outputs
+      'centrifugal'  medulla -> lamina: >= 50% of its outputs in LA_R
+      'fragment'     fewer than 20 outputs in all (direction not readable)
+    -> cartridges_fibers.parquet (tile, root, kind, label, group, seen, side_step, area2, p1, p2, x, y, z, n_LA, n_ME,
+    n_all, out_*, in_*, flow)"""
     d = run_dir(run)
     P = pd.read_parquet(os.path.join(d, "cartridges_profiles.parquet"))
     T = pd.read_csv(os.path.join(d, "cartridges_tiles.tsv"), sep="\t")
-    keep = THROUGH
-    globals()["THROUGH"] = 99.0          # every fiber that is a trunk at both depths; the side step is a column
-    F = through_fibers(P, T)
-    globals()["THROUGH"] = keep
+    F = follow(P, T)
     F["kind"] = np.where(F.label.isin(LAM), "lamina", np.where(F.group != "", "medulla group", "unlabeled"))
-    roots = sorted(set(F.root.astype(np.int64)))
     tag = json.load(open(os.path.join(d, "meta.json")))["tag"]
-    S = synsnap.Snapshot(auto_refresh=False, log=lambda *_: None)
-    when = S.tags().set_index("tag").loc[tag].timestamp
-    cnt = []
-    for side in ("pre", "post"):
-        for i in range(0, len(roots), 2000):
-            part = roots[i:i + 2000]
-            df = S.synapses(**{side: part}, when=when, positions=True)
-            xyz = df[[f"{side}_x", f"{side}_y", f"{side}_z"]].to_numpy(float) * VOX if f"{side}_x" in df else \
-                df[["x", "y", "z"]].to_numpy(float) * VOX
-            reg = ol_meshes.assign(xyz)
-            cnt.append(pd.DataFrame({"root": df[f"{side}_root"].to_numpy(np.int64), "reg": reg}))
-            print(f"  {side} {min(i + 2000, len(roots))} / {len(roots)} roots: {len(df):,} sites", flush=True)
-    C = pd.concat(cnt)
-    N = pd.crosstab(C.root, C.reg)
-    F["n_LA"] = F.root.map(N.get("LA_R", pd.Series(dtype=int))).fillna(0).astype(int)
-    F["n_ME"] = F.root.map(N.get("ME_R", pd.Series(dtype=int))).fillna(0).astype(int)
-    F["n_all"] = F.root.map(N.sum(axis=1)).fillna(0).astype(int)
+    N = root_sites(d, F.root.astype(np.int64).unique(), tag)
+    for c in SITES:
+        F[c] = F.root.map(N[c]).fillna(0).astype(int)
+    F["n_LA"], F["n_ME"], F["n_all"] = F.out_LA + F.in_LA, F.out_ME + F.in_ME, F.out_all + F.in_all
+    F["flow"] = np.where(F.n_LA < 5, "", np.where(F.out_all < 20, "fragment", np.where(
+        F.out_LA >= 0.5 * F.out_all, "centrifugal", "feedforward")))
     F.to_parquet(os.path.join(d, "cartridges_fibers.parquet"), index=False)
-    print(f"{len(F):,} through fibers, {len(roots):,} roots; reaching the lamina (>= 5 sites in LA_R) by kind:")
+    print(f"{len(F):,} fibers of {F.root.nunique():,} roots; seen {F.seen.value_counts().to_dict()}; misfit of the "
+          f"tile's own step (seen at both), median {F.side_step.median():.2f} um, <= 3 um {(F.side_step.dropna() <= 3).mean():.2f}")
+    print("reaching the lamina (>= 5 sites in LA_R) by kind:")
     for k, g in F.groupby("kind"):
         print(f"   {k:14s} {(g.n_LA >= 5).mean():.2f} of {len(g):,}; median sites in LA {g.n_LA.median():.0f}, all "
               f"{g.n_all.median():.0f}")
+    lamina_dir(run)
 
 
-def cartridges(run="20261206", merge_um=2.0):
-    """One list of cartridges for the whole medulla: the tiles overlap, so bundles of different tiles that share a
-    fiber, or whose centres (3D, depth 0.10) are within merge_um, are one cartridge (union-find). Writes
-    cartridges_columns.tsv (cartridge, x, y, z um, n fibers, tiles, labeled types) and cartridges_column_members.tsv
-    (cartridge, root, label). Then WIRES the run's medulla cells (shape groups of clusters.tsv) by them: per cell its
-    synapses from the cartridges' member fibers (the run's synapse table; labeled AND unlabeled members), the top
-    cartridge, its share, and the cartridge nearest to the cell's own trunk in the distal slabs (the independent
-    position; trunk = the cell's trunk-like profile in a tile, depth 0.16 preferred). -> cartridges_wiring.tsv"""
-    d = run_dir(run)
-    B = pd.read_csv(os.path.join(d, "cartridges_bundles.tsv"), sep="\t")
-    M = pd.read_csv(os.path.join(d, "cartridges_members.tsv"), sep="\t")
+def tile_dirs(F):
+    """per tile the unit direction of its fibers: the mean step between the two slabs of the fibers that fit it"""
+    c = F[(F.seen == "both") & (F.side_step <= 3.0)]
+    D = c.groupby("tile")[["dx", "dy", "dz"]].mean()
+    return D.div(np.linalg.norm(D.to_numpy(float), axis=1), axis=0)
+
+
+def merge_bundles(B, M, dirs, lat_shared=3.0, lat_free=2.0, reach=12.0, quiet=False):
+    """cartridge number per bundle. Two bundles of DIFFERENT tiles are one cartridge when their centres are close
+    SIDEWAYS (across the local fiber direction; the slabs of neighbouring tiles are not at the same depth, so the
+    centres can lie several um apart along the fibers): <= lat_shared um if they share a root, <= lat_free um if not.
+    Until 2026-12-23 a shared root alone merged them: but ~400 of 510 such pairs lay > 4 um apart (99 of them > 40 um:
+    roots that hold the lamina axons of several columns, not yet split), which chained columns together (one
+    'cartridge' of 39 fibers in 7 tiles) and hid ~1 in 4 cartridges."""
     idx = {b: i for i, b in enumerate(B.bundle)}
     par = list(range(len(B)))
 
@@ -398,37 +509,87 @@ def cartridges(run="20261206", merge_um=2.0):
             i = par[i]
         return i
 
-    for _, g in M.groupby("root"):
-        bs = [idx[b] for b in g.bundle.unique()]
-        for j in bs[1:]:
-            par[find(j)] = find(bs[0])
     X = B[["x", "y", "z"]].to_numpy(float)
-    for i, j in cKDTree(X).query_pairs(merge_um):
-        if B.tile[i] != B.tile[j]:
+    Dt = dirs.reindex(B.tile).to_numpy(float)
+    rset = M.groupby("bundle").root.apply(set).to_dict()
+    lat_s, lat_f = [], []
+    for i, j in cKDTree(X).query_pairs(reach):
+        if B.tile[i] == B.tile[j]:
+            continue
+        f = Dt[i] + Dt[j]
+        if not np.isfinite(f).all():
+            f = Dt[i] if np.isfinite(Dt[i]).all() else Dt[j]
+        f = f / np.linalg.norm(f)
+        dv = X[i] - X[j]
+        lat = float(np.linalg.norm(dv - (dv @ f) * f))
+        shared = bool(rset[B.bundle[i]] & rset[B.bundle[j]])
+        (lat_s if shared else lat_f).append(lat)
+        if lat <= (lat_shared if shared else lat_free):
             par[find(j)] = find(i)
-    B["cartridge"] = [find(i) for i in range(len(B))]
-    B["cartridge"] = B.cartridge.map({c: k + 1 for k, c in enumerate(sorted(B.cartridge.unique()))})
+    c = np.array([find(i) for i in range(len(B))])
+    if not quiet:
+        ed = [0, 1, 2, 3, 4, 6, 12]
+        for name, v in (("sharing a root", lat_s), ("not sharing one", lat_f)):
+            h = np.histogram(v, ed)[0]
+            print(f"   bundle pairs of different tiles within {reach:.0f} um, {name}: sideways distance " + ", ".join(
+                f"{ed[k]}-{ed[k + 1]} um: {h[k]}" for k in range(len(h))))
+    return pd.Series(c).map({v: k + 1 for k, v in enumerate(sorted(set(c)))}).to_numpy()
+
+
+def cartridges(run="20261206"):
+    """One list of cartridges for the whole medulla: the tiles overlap, so bundles of different tiles are merged
+    (merge_bundles). Writes cartridges_columns.tsv (cartridge, x, y, z um, n fibers, tiles, labeled types),
+    cartridges_column_members.tsv (cartridge, root, label; `several` = the root is a fiber of two or more cartridges,
+    i.e. it holds axons of several columns and should be split) and cartridges_split_list.tsv (those roots).
+    Then WIRES the run's medulla cells (shape groups of clusters.tsv) by them: per cell its synapses from the
+    cartridges' member fibers (the run's synapse table; labeled AND unlabeled members; roots in several cartridges
+    left out), the top cartridge, its share, and - the independent position - the bundle nearest to the cell's own
+    trunk IN THE SAME SLAB (depth 0.10, in-plane distance; a 3D distance to a centre in another slab is off by the
+    fibers' slant). -> cartridges_wiring.tsv"""
+    d = run_dir(run)
+    B = pd.read_csv(os.path.join(d, "cartridges_bundles.tsv"), sep="\t")
+    M = pd.read_csv(os.path.join(d, "cartridges_members.tsv"), sep="\t")
+    F = pd.read_parquet(os.path.join(d, "cartridges_fibers.parquet"))
+    B["cartridge"] = merge_bundles(B, M, tile_dirs(F))
     M = M.merge(B[["bundle", "cartridge"]], on="bundle")
-    Cm = M.drop_duplicates(["cartridge", "root"])
+    Cm = M.drop_duplicates(["cartridge", "root"]).copy()
+    Cm["several"] = Cm.groupby("root").cartridge.transform("nunique") >= 2
     C = B.groupby("cartridge").agg(x=("x", "mean"), y=("y", "mean"), z=("z", "mean"), tiles=("tile", "nunique"))
     C["n"] = Cm.groupby("cartridge").size()
     C["types"] = Cm[Cm.label.isin(LAM)].groupby("cartridge").label.apply(lambda s: ",".join(sorted(s)))
     C = C.reset_index()
     C.to_csv(os.path.join(d, "cartridges_columns.tsv"), sep="\t", index=False)
-    Cm[["cartridge", "root", "label", "kind"]].to_csv(os.path.join(d, "cartridges_column_members.tsv"), sep="\t", index=False)
+    Cm[["cartridge", "root", "label", "kind", "several"]].to_csv(os.path.join(d, "cartridges_column_members.tsv"),
+                                                               sep="\t", index=False)
+    sv = Cm[Cm.several].groupby("root").agg(cartridges=("cartridge", "nunique"), label=("label", "first"),
+                                            kind=("kind", "first")).sort_values("cartridges", ascending=False)
+    cx = C.set_index("cartridge")[["x", "y", "z"]]
+    far = Cm[Cm.several].groupby("root").cartridge.apply(
+        lambda s: float(max(np.linalg.norm(cx.loc[a] - cx.loc[b]) for a in s for b in s)))
+    sv["apart_um"] = far.reindex(sv.index).round(1)      # < ~8 um may be ONE column seen twice, not a merged root
+    sv.to_csv(os.path.join(d, "cartridges_split_list.tsv"), sep="\t")
+    typed = Cm[Cm.label.isin(LAM)].groupby("cartridge").label.apply(list)
+    rep = typed.map(lambda L: max(pd.Series(L).value_counts()) >= 2)
     nn = cKDTree(C[["x", "y", "z"]].to_numpy()).query(C[["x", "y", "z"]].to_numpy(), k=2)[0][:, 1]
     print(f"{len(B)} bundles in {B.tile.nunique()} tiles -> {len(C)} cartridges ({int((C.tiles > 1).sum())} seen in two "
-          f"or more tiles); fibers per cartridge median {C.n.median():.0f} (labeled members {int(Cm.label.isin(LAM).sum())}, "
-          f"unlabeled {int((~Cm.label.isin(LAM)).sum())}); nearest cartridge median {np.median(nn):.2f} um "
-          f"(10-90% {np.percentile(nn, 10):.1f}-{np.percentile(nn, 90):.1f})")
+          f"or more tiles); by fibers 1 / 2 / 3+: {(C.n == 1).sum()} / {(C.n == 2).sum()} / {(C.n >= 3).sum()}, "
+          f"median {C.n.median():.0f}, most {C.n.max()} (labeled members {int(Cm.label.isin(LAM).sum())}, unlabeled "
+          f"{int((~Cm.label.isin(LAM)).sum())}); nearest cartridge median {np.median(nn):.2f} um "
+          f"(10-90% {np.percentile(nn, 10):.1f}-{np.percentile(nn, 90):.1f}; closer than 3 um {(nn < 3).sum()})")
+    print(f"   cartridges with typed lamina axons: {len(typed)}; with a repeated type {int(rep.sum())} ({rep.mean():.2f})")
+    print(f"   roots that are a fiber of two or more cartridges (to split): {len(sv)} (typed {int(sv.label.isin(LAM).sum())}); "
+          f"in 2 / 3 / 4+ cartridges: {(sv.cartridges == 2).sum()} / {(sv.cartridges == 3).sum()} / "
+          f"{(sv.cartridges >= 4).sum()}; their cartridges > 8 um apart {(sv.apart_um > 8).sum()}, > 20 um "
+          f"{(sv.apart_um > 20).sum()} -> cartridges_split_list.tsv")
 
     # ---- wiring
     K = pd.read_csv(os.path.join(d, "clusters.tsv"), sep="\t", dtype={"cell": str})
     grp = K.set_index("cell").cluster.replace({"c01": "Mi1-like", "c09": "Mi1-like"})
     S = pd.read_parquet(os.path.join(d, "syn.parquet"), columns=["pre", "post"])
     S = S.assign(pre=S.pre.astype(np.int64), post=S.post.astype(str))
-    c_of = Cm.drop_duplicates("root").set_index("root").cartridge
-    lab_of = Cm.drop_duplicates("root").set_index("root").label.fillna("")
+    one = Cm[~Cm.several]
+    c_of = one.drop_duplicates("root").set_index("root").cartridge
+    lab_of = one.drop_duplicates("root").set_index("root").label.fillna("")
     S = S[S.pre.isin(c_of.index) & S.post.isin(grp.index)]
     S = S.assign(cartridge=S.pre.map(c_of).to_numpy(), labeled=S.pre.map(lab_of).isin(LAM).to_numpy())
     print(f"synapses from cartridge members onto the shape-group cells: {len(S):,} ({S.labeled.mean():.0%} from labeled "
@@ -436,25 +597,24 @@ def cartridges(run="20261206", merge_um=2.0):
     W = S.groupby(["post", "cartridge"]).size().rename("syn").reset_index()
     tot = W.groupby("post").syn.sum()
     top = W.sort_values("syn", ascending=False).drop_duplicates("post").set_index("post")
-    # the cells' own trunks in the distal slabs
+    # the cells' own trunks in the depth-0.10 slabs: the nearest bundles in the same slab, in the slab plane
     P = pd.read_parquet(os.path.join(d, "cartridges_profiles.parquet"))
-    t = P[(P.span >= TR.TRUNK["span"]) & (P.area_um2 >= TR.TRUNK["area"]) & (P.group != "")]
-    t = t.sort_values(["depth", "area_um2"], ascending=[False, False]).drop_duplicates("root")
-    tpos = t.assign(root=t.root.astype(str)).set_index("root")[["x", "y", "z"]]
-    ctree = cKDTree(C[["x", "y", "z"]].to_numpy())
-    cxyz = C.set_index("cartridge")[["x", "y", "z"]]
+    t = P[(P.span >= TR.TRUNK["span"]) & (P.area_um2 >= TR.TRUNK["area"]) & (P.group != "") & (P.depth == DEPTHS[0])]
+    t = t.assign(r=np.hypot(t.p1, t.p2)).sort_values("r").drop_duplicates("root")     # the tile it is most central in
+    tpos = t.assign(root=t.root.astype(str)).set_index("root")[["tile", "p1", "p2"]]
+    trees = {tile: (cKDTree(g[["p1", "p2"]].to_numpy(float)), g.cartridge.to_numpy()) for tile, g in B.groupby("tile")}
     rows = []
     for cell, n in tot.items():
         if n < 5:
             continue
         r = dict(cell=cell, group=grp[cell], syn=int(n), top_cartridge=int(top.cartridge[cell]),
                  share_top=float(top.syn[cell] / n), cartridges=int((W.post == cell).sum()))
-        if cell in tpos.index:
-            p = tpos.loc[cell].to_numpy(float)
-            dd_, j = ctree.query(p, k=3)
-            near = C.cartridge.to_numpy()[j]
+        if cell in tpos.index and tpos.tile[cell] in trees:
+            tr, cart = trees[tpos.tile[cell]]
+            dd_, j = tr.query(tpos.loc[cell, ["p1", "p2"]].to_numpy(float), k=min(6, len(cart)))
+            dd_, j = np.atleast_1d(dd_), np.atleast_1d(j)
+            near = list(dict.fromkeys(cart[j].tolist()))[:3]              # the 3 nearest CARTRIDGES
             r.update(trunk_nearest=int(near[0]), to_nearest_um=float(dd_[0]),
-                     to_top_um=float(np.linalg.norm(cxyz.loc[r["top_cartridge"]].to_numpy(float) - p)),
                      top_is_nearest=bool(near[0] == r["top_cartridge"]), top_in_3=bool(r["top_cartridge"] in near))
         rows.append(r)
     Wc = pd.DataFrame(rows)
@@ -463,7 +623,7 @@ def cartridges(run="20261206", merge_um=2.0):
           f"{int(Wc.to_nearest_um.notna().sum()):,}")
     rng = np.random.default_rng(0)
     print("group      cells  syn  share from the top cartridge  cartridges giving | with a trunk: top = nearest to the "
-          "trunk (chance), top among the 3 nearest, trunk to top cartridge um")
+          "trunk (chance), top among the 3 nearest")
     for g, s in list(Wc.groupby("group")) + [("all", Wc)]:
         if len(s) < 15:
             continue
@@ -472,8 +632,7 @@ def cartridges(run="20261206", merge_um=2.0):
         ch = np.mean([(rng.permutation(v.top_cartridge.to_numpy()) == v.trunk_nearest.to_numpy()).mean()
                       for _ in range(500)]) if len(v) else np.nan
         print(f"{g:9s} {len(s):5d} {s.syn.median():4.0f}  {s.share_top.median():.2f}  {s.cartridges.median():.0f} | "
-              f"{len(v):4d}: {v.top_is_nearest.mean():.2f} ({ch:.2f}), {v.top_in_3.mean():.2f}, "
-              f"{v.to_top_um.median():.1f}")
+              f"{len(v):4d}: {v.top_is_nearest.mean():.2f} ({ch:.2f}), {v.top_in_3.mean():.2f}")
 
 
 FLY_EXTRA = ["L3", "L4", "L5", "R7y", "R7p", "R7d", "R8y", "R8p", "R8d", "R7", "R8", "C2", "T1", "Lawf1", "Lawf2"]
@@ -565,7 +724,7 @@ def _fly_crossings(d):
     return R
 
 
-def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=(), min_n=3, spacing=7.7):
+def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=(), min_n=3, spacing=7.7, noisy=1.0):
     """THE FLY CONTROL, test: the Aedes pipeline on the fly patch, against the published columns.
     Fibers = cells whose skeleton crosses BOTH distal depths (0.10, 0.16; thickest crossing, <= 3 um sideways). Label-
     free selection as in Aedes: reaches the lamina (>= 5 sites in LA(R)) and feed-forward (< 50% of outputs in the
@@ -599,8 +758,9 @@ def fly(keep=1.0, noise=0.0, seed=0, quiet=False, also=(), min_n=3, spacing=7.7)
     G = R[R.type.isin(["L1", "L2", "L3", "L5", *also])].copy()
     if keep < 1.0:
         G = G[rng.random(len(G)) < keep]
-    if noise > 0:
-        G[["p1", "p2"]] = G[["p1", "p2"]].to_numpy() + rng.normal(0, noise, (len(G), 2))
+    if noise > 0:        # `noisy` = the share of fibers that get the jitter (Aedes: the fibers seen at one depth only)
+        who = (rng.random(len(G)) < noisy)[:, None]
+        G[["p1", "p2"]] = G[["p1", "p2"]].to_numpy() + np.where(who, rng.normal(0, noise, (len(G), 2)), 0.0)
     Qp = G[["p1", "p2"]].to_numpy(float)
     pr = cKDTree(Qp).query_pairs(12.0, output_type="ndarray")
     dd = np.linalg.norm(Qp[pr[:, 0]] - Qp[pr[:, 1]], axis=1)
@@ -673,45 +833,16 @@ def fly_degraded():
 
 
 def lamina_dir(run="20261206"):
-    """Direction of the lamina-reaching fibers (David 2026-12-23 hid three 'likely non-LMC cells' in the bundle link:
-    two had ~80% of their OUTPUTS in the lamina and ~70% of their inputs in the medulla = centrifugal, medulla ->
-    lamina, like the fly's C2 / C3 / Lawf; one was a small fragment). For the roots with >= 5 sites in LA_R
-    (cartridges_fibers.parquet): outputs and inputs counted separately in LA_R and ME_R (local snapshot at the run's
-    checkpoint, no CAVE). Adds out_LA, in_LA, out_ME, in_ME, out_all, in_all and `flow`:
-      'feedforward'  lamina -> medulla (an LMC or a photoreceptor): outputs in LA_R < 50% of its outputs
-      'centrifugal'  medulla -> lamina: >= 50% of its outputs in LA_R
-      'fragment'     fewer than 20 outputs in all (direction not readable)
-    Checked against the labeled L1-L5 / R7 / R8 (printed)."""
-    from faab import ol_meshes, synsnap
-    from common import VOX
+    """prints the direction (`flow`, set in lamina_reach) of the lamina-reaching roots against the labeled L1-L5 /
+    R7 / R8, and how the feed-forward ones were seen"""
     d = run_dir(run)
-    p = os.path.join(d, "cartridges_fibers.parquet")
-    F = pd.read_parquet(p)
-    roots = sorted(set(F[F.n_LA >= 5].root.astype(np.int64)))
-    tag = json.load(open(os.path.join(d, "meta.json")))["tag"]
-    S = synsnap.Snapshot(auto_refresh=False, log=lambda *_: None)
-    when = S.tags().set_index("tag").loc[tag].timestamp
-    cnt = []
-    for side, word in (("pre", "out"), ("post", "in")):
-        for i in range(0, len(roots), 1000):
-            df = S.synapses(**{side: roots[i:i + 1000]}, when=when, positions=True)
-            reg = ol_meshes.assign(df[[f"{side}_x", f"{side}_y", f"{side}_z"]].to_numpy(float) * VOX)
-            cnt.append(pd.DataFrame({"root": df[f"{side}_root"].to_numpy(np.int64), "reg": reg, "dir": word}))
-            print(f"  {side} {min(i + 1000, len(roots))} / {len(roots)} roots", flush=True)
-    C = pd.concat(cnt)
-    for word in ("out", "in"):
-        c = C[C.dir == word]
-        N = pd.crosstab(c.root, c.reg)
-        for reg, col in (("LA_R", f"{word}_LA"), ("ME_R", f"{word}_ME")):
-            F[col] = F.root.map(N[reg] if reg in N else pd.Series(dtype=int)).fillna(0).astype(int)
-        F[f"{word}_all"] = F.root.map(N.sum(axis=1)).fillna(0).astype(int)
-    F["flow"] = np.where(F.n_LA < 5, "", np.where(F.out_all < 20, "fragment", np.where(
-        F.out_LA >= 0.5 * F.out_all, "centrifugal", "feedforward")))
-    F.to_parquet(p, index=False)
+    F = pd.read_parquet(os.path.join(d, "cartridges_fibers.parquet"))
     r = F[F.n_LA >= 5].drop_duplicates("root")
     print(f"{len(r):,} lamina-reaching roots: {r.flow.value_counts().to_dict()}")
     print("   by label (L1-L5, R7, R8) and by kind:")
     print(pd.crosstab(r.label.where(r.label.isin(LAM), r.kind), r.flow).to_string())
+    ff = F[F.flow == "feedforward"]
+    print(f"   feed-forward fibers (tile x root): {len(ff):,}, seen {ff.seen.value_counts().to_dict()}")
 
 
 OKABE = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7"]
@@ -778,6 +909,6 @@ def link(run="20261206", tile=None, n_bundles=12, gap=15.0):
 
 
 if __name__ == "__main__":
-    {"tiles": tiles, "fetch": fetch, "profiles": profiles, "bundles": bundles,
+    {"tiles": tiles, "restack": restack, "fetch": fetch, "profiles": profiles, "bundles": bundles,
      "lamina_reach": lamina_reach, "lamina_dir": lamina_dir, "cartridges": cartridges,
      "link": link, "fly_fetch": fly_fetch, "fly": fly, "fly_degraded": fly_degraded}[sys.argv[1]](*sys.argv[2:])
