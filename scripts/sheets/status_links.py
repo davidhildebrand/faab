@@ -4,11 +4,11 @@
 
 numbers  distinct cells per status on every tracking tab of the sheet (statuses in the update's spelling, so review
          variants count as to_review, NEW-DUP as NEW; a cell on several rows takes its most advanced status:
-         proofread > adequate > checked > to_review > in progress > needs_extending > stopped > NEW > candidate >
+         twigs_reviewed > proofread > adequate > checked > to_review > in progress > needs_extending > stopped > NEW > candidate >
          other > blank), per PRg1toT4T5 block, and SeaTable's optic-lobe superclasses by status.
 path     PR group 1 photoreceptors -> PR+1 -> PR+2 -> the T4/T5 targets (PR+3), from the PR+3 rows' PR_root_id /
          hop1_root_id / hop2_root_id lists: every cell on a path, ANY status, one layer per step.
-team     ol_intrinsic cells (SeaTable superclass) with status adequate or proofread, an optic-lobe team member as
+team     ol_intrinsic cells (SeaTable superclass) with status adequate, proofread, or twigs_reviewed, an optic-lobe team member as
          proofreader, on one side (--side, default R: SeaTable side; David 2026-12-22 "only include R side"); plus
          sheet cells SeaTable lacks whose sheet annotation says ol_intrinsic (right-side tabs only for R, i.e. not
          Mi1s_L); random sample of SAMPLE if more (layers 'N of M cells').
@@ -45,8 +45,9 @@ _spec = importlib.util.spec_from_file_location("ss", os.path.join(os.path.dirnam
                                                                   "seatable_sync.py"))
 SS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(SS)
-ORDER = ["proofread", "adequate", "checked", "to_review", "in progress", "needs_extending", "stopped", "NEW",
-         "candidate", "other", "(blank)"]
+ORDER = ["twigs_reviewed", "proofread", "adequate", "checked", "to_review", "in progress", "needs_extending", "stopped",
+         "NEW", "candidate", "other", "(blank)"]  # twigs_reviewed: after twig capture, the team's most complete (2026-12-24)
+DONE = ["twigs_reviewed", "proofread", "adequate"]  # most advanced first
 SKIP_TABS = {"SynCutouts", "Users"}
 LEFT_TABS = {"Mi1s_L"}
 stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dd%H%M%StUTC")
@@ -207,8 +208,8 @@ if "path" in ONLY:
 
 # ---------------------------------------------------------------- link 2: team-done ol_intrinsic
 if "team" in ONLY:
-    print(f"\nLINK 2 (ol_intrinsic, adequate or proofread, optic-lobe team proofreader, side {SIDE}):")
-    oi = st[(st.superclass == "ol_intrinsic") & st.status.isin(["adequate", "proofread"]) & st.root_now.str.match(ID18)]
+    print(f"\nLINK 2 (ol_intrinsic, adequate / proofread / twigs_reviewed, optic-lobe team proofreader, side {SIDE}):")
+    oi = st[(st.superclass == "ol_intrinsic") & st.status.isin(DONE) & st.root_now.str.match(ID18)]
     oi = oi.assign(team=oi.proofreader.map(team_of))
     print("   SeaTable ol_intrinsic adequate / proofread rows by proofreader:", oi.team.value_counts().to_dict(),
           "| by side:", oi.side.value_counts().to_dict(), "| by status:", oi.status.value_counts().to_dict())
@@ -218,20 +219,20 @@ if "team" in ONLY:
     for _, r in oi[oi.team == "team"].iterrows():
         done.setdefault(r.root_now, r.status)
     in_st = set(st.root_now)
-    sh = R[R.status.map(lambda s: bool(s & {"adequate", "proofread"}))]
+    sh = R[R.status.map(lambda s: bool(s & set(DONE)))]
     sh = sh[~sh.root.isin(in_st) & sh.annotation.str.contains("ol_intrinsic") & sh.proofreader.map(team_of).eq("team")]
     if SIDE == "R":
         sh = sh[~sh.tab.isin(LEFT_TABS)]
     elif SIDE == "L":
         sh = sh[sh.tab.isin(LEFT_TABS)]
-    sheet_only = sh.groupby("root").status.apply(lambda s: "proofread" if "proofread" in set().union(*s) else "adequate")
+    sheet_only = sh.groupby("root").status.apply(lambda s: next(d for d in DONE if d in set().union(*s)))
     print(f"   team-done in SeaTable {len(done)} cells; sheet-only (annotation ol_intrinsic, not in SeaTable by this "
           f"root) {len(sheet_only)}")
     pop = [(r, s, "SeaTable") for r, s in done.items()] + [(r, s, "sheet") for r, s in sheet_only.items() if r not in done]
     keep = pop if len(pop) <= SAMPLE else random.Random(SEED).sample(pop, SAMPLE)
     now = today([r for r, _, src in keep if src == "sheet"])
     layers = []
-    for stt, col in (("adequate", "#0072B2"), ("proofread", "#E69F00")):
+    for stt, col in (("adequate", "#0072B2"), ("proofread", "#E69F00"), ("twigs_reviewed", "#009E73")):
         allk = [p for p in pop if p[1] == stt]
         k = [p for p in keep if p[1] == stt]
         if k:

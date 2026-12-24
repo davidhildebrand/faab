@@ -16,7 +16,7 @@ This keeps anyone from redoing a cell that someone else has finished or is worki
 4. **Decide:**
    - Not in SeaTable and not being worked on in the sheet: go ahead.
    - Someone else is listed as proofreader or annotator and the cell is not finished: message them on Slack before you edit it.
-   - Already finished (SeaTable "adequate" or "complete", or "proofread" or "checked" in the sheet): don't redo it. If you think it needs more work, ask first.
+   - Already finished (SeaTable "adequate" or "complete", or "twigs_reviewed", "proofread", or "checked" in the sheet): don't redo it. If you think it needs more work, ask first.
    - Status "duplicate": ignore that row and use the remaining true row.
 
 ## 2. Claim it
@@ -73,7 +73,7 @@ When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "mi
 
 ## 5. Record it
 
-- **Sheet:** set the status (**proofread** when done, **to_review** if you would like a second look), the pr_date, and a short note if needed (for example, "backbone seems fine"). Type dates year first (26-11-07), not day first.
+- **Sheet:** set the status (**adequate** when the backbone is done, **twigs_reviewed** after twig capture, **to_review** if you would like a second look), the pr_date, and a short note if needed (for example, "backbone seems fine"). Type dates year first (26-11-07), not day first.
 - **Every change gets your name.** Whenever you change a row (status, xyz, notes), put your name in proofreader and the date in pr_date, even for a small change such as marking an orphan fragment "stopped". Unsigned changes can't be followed up.
 - **SeaTable:** if the cell is missing, add it with the [minimal annotation](README#minimal-annotation). If it is there, update its status and add your initials as proofreader (and as annotator if you also labeled it). Then write "added" in the sheet's SeaTable column.
 - **Checking:** the checker sets the status to **checked** and fills in chk_date and checker.
@@ -86,11 +86,11 @@ When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "mi
 | in progress | someone is working on it (see proofreader) |
 | to_review | proofread, but a second look is requested (SeaTable's word; the update turns "review" or "needs review" into it) |
 | adequate | the backbone is proofread |
-| proofread | proofread after twig capture (the small branches attached as well) |
+| twigs_reviewed | the backbone is proofread and the cell has been run through twig capture at least once. This is the most complete status the optic lobe team uses |
 | checked | finished and checked by a second person |
 | stopped | work stopped, for example an orphan fragment that can't be attached |
 
-The sheet and SeaTable use the same two words for the two stages: mark a cell **adequate** once its backbone is proofread, and **proofread** after twig capture.
+There are two stages: mark a cell **adequate** once its backbone is proofread, and **twigs_reviewed** once it has also been through twig capture. Don't use "proofread" as a status any more. It was meant for the second stage and was often used for the first, so older rows that still say "proofread" may not have had twig capture.
 
 ## Questions
 

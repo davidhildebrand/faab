@@ -83,7 +83,7 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 
 **What it means.** The same cell is on several rows with different statuses, and one of them is a word the update does not know, usually a typo. Differences between known statuses are not reported: the update settles those by itself.
 
-**How to fix it.** Correct the word on the row the bot names. Use one of the statuses in the [Proofreading example](Proofreading-guide#statuses-in-the-sheet) (NEW, in progress, to_review, proofread, checked, adequate, stopped) or one of [SeaTable's statuses](README#statuses), spelled exactly.
+**How to fix it.** Correct the word on the row the bot names. Use one of the statuses in the [Proofreading example](Proofreading-guide#statuses-in-the-sheet) (NEW, in progress, to_review, adequate, twigs_reviewed, checked, stopped) or one of [SeaTable's statuses](README#statuses), spelled exactly.
 
 ### Conflicting proofreader (different people on one cell)
 
@@ -125,7 +125,7 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 • 648518347123456789 (xyz 7878, 14205, 1225): PRg1hop1 proofread; its SeaTable column says 'present: ol_intrinsic / visual', but no SeaTable row is on this cell now
 ```
 
-**What it means.** The cell has a finished status in the sheet (adequate, complete, proofread, or checked), but no SeaTable row points at it now. Either it was never added, or the SeaTable row's point_xyz is no longer on the cell (for example after a split).
+**What it means.** The cell has a finished status in the sheet (adequate, twigs_reviewed, complete, proofread, or checked), but no SeaTable row points at it now. Either it was never added, or the SeaTable row's point_xyz is no longer on the cell (for example after a split).
 
 **How to fix it.**
 
@@ -159,9 +159,9 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 • 648518347123456789: sheet PRg1hop1 proofread (XX); SeaTable 'needs_extending'
 ```
 
-**What it means.** The cell's status in the sheet differs from its status in SeaTable. The sheet update leaves both as they are, so the difference stays until someone fixes it. The sheet's "checked" counts as the same as SeaTable's "adequate" or "proofread" and is not reported: the update writes SeaTable's word, and the checker and chk_date columns keep the record of the check.
+**What it means.** The cell's status in the sheet differs from its status in SeaTable. The sheet update leaves both as they are, so the difference stays until someone fixes it. The sheet's "checked" counts as the same as SeaTable's "adequate", "twigs_reviewed", or "proofread" and is not reported: the update writes SeaTable's word, and the checker and chk_date columns keep the record of the check.
 
-**How to fix it.** Keep the two in step yourself: whenever you change a cell's status, change it in both the sheet and SeaTable (and add your initials as proofreader in both). Decide which status is right, then correct the other one. For example, after twig capture, set "proofread" in SeaTable as well as in the sheet.
+**How to fix it.** Keep the two in step yourself: whenever you change a cell's status, change it in both the sheet and SeaTable (and add your initials as proofreader in both). Decide which status is right, then correct the other one. For example, after twig capture, set "twigs_reviewed" in SeaTable as well as in the sheet.
 
 ### Incomplete SeaTable label (blank where the type's other rows are filled)
 
@@ -181,7 +181,7 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 
 **What it means.** The row has said "in progress" for 10 days or more, and nobody has merged or split the cell for 10 days or more. A last edit in February 2025 means the cell has never been edited: that is the date of the original segmentation. The bot dates the claim from the row's pr_date, or from the first day it saw the row "in progress".
 
-**How to fix it.** If you are still working on the cell, put today's date in pr_date. If you are not, set the status back to NEW and take your name off the row, so that someone else can pick the cell up. If you have finished, set the status to adequate or proofread, in both the sheet and SeaTable.
+**How to fix it.** If you are still working on the cell, put today's date in pr_date. If you are not, set the status back to NEW and take your name off the row, so that someone else can pick the cell up. If you have finished, set the status to adequate (backbone proofread) or twigs_reviewed (after twig capture), in both the sheet and SeaTable.
 
 ## Troubleshooting
 

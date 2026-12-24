@@ -85,7 +85,11 @@ from faab.pr import prs_tab as T
 from faab.config import fig
 
 HL = "FFFFF9C4"
-STATUSES = ("checked", "proofread", "adequate", "review", "in progress", "stopped", "candidate")
+STATUSES = ("checked", "twigs_reviewed", "proofread", "adequate", "review", "in progress", "stopped", "candidate")
+# 'twigs_reviewed' (David 2026-12-24): backbone proofread and run through twig capture at least once, the optic lobe
+# team's most complete status; 'twigs reviewed', 'twig_reviewed', 'Twigs-Reviewed' ... are spelled that way
+TWIGS = re.compile(r"twigs?[ _-]*reviewed")
+TWIGS_WORD = "twigs_reviewed"
 SPELL = {"stoppped": "stopped"}
 # 'need_extending', 'needs extending', 'Needs-Extending' ... are one status, spelled as SeaTable spells it (David
 # 2026-12-09: "fix the need_extending / needs_extending ... and lock them to whatever is used in SeaTable")
@@ -117,6 +121,8 @@ def status_spelling(st, needs_word=NEEDS_EXT_DEFAULT):
     low = SPELL.get(st.strip().lower(), st.strip().lower())
     if NEEDS_EXT.fullmatch(low):
         return needs_word
+    if TWIGS.fullmatch(low):
+        return TWIGS_WORD
     if any(REVIEW.fullmatch(p) for p in PARTS.split(low) if p):
         return REVIEW_WORD
     return low if low in STATUSES else st

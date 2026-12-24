@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "scratch", "lmc"))
 TYPES = ["L1", "L2", "L3", "L4", "L5"]
 VOX = np.array([16.0, 16.0, 45.0])
-STATUS_RANK = {"checked": 0, "proofread": 1, "adequate": 2, "review": 3, "in progress": 4, "incomplete": 5,
+STATUS_RANK = {"checked": 0, "twigs_reviewed": 1, "proofread": 1, "adequate": 2, "review": 3, "in progress": 4, "incomplete": 5,
                "missing soma": 6, "stopped": 7}
 CONF_RANK = {"annotated": 0, "high": 1, "medium": 2, "low": 3}
 COLOR = {"annotated": "#0072B2", "high": "#56B4E9", "medium": "#E69F00", "low": "#CC79A7"}  # Okabe-Ito, no red/green

@@ -40,8 +40,12 @@ from faab.partners import annotation as ANN
 from faab.partners.sheet import cell_text as s, scan_book
 from faab.pr.prs_tab import as_date
 
-RANK = ["checked", "proofread", "complete", "adequate", "review", "to_review", "needs_extending", "missing soma",
-        "in progress", "stopped"]  # complete / to_review / needs_extending / missing soma: SeaTable's words
+# 'twigs_reviewed' (David 2026-12-24): the optic lobe team's most complete status = backbone proofread AND run through
+# twig capture at least once ('adequate' = backbone proofread). It takes the place of 'proofread', which the team had
+# tried to use for that stage ("the proofreaders were making too many mistakes with it"); 'proofread' stays a known
+# word for the rows that still carry it.
+RANK = ["checked", "twigs_reviewed", "proofread", "complete", "adequate", "review", "to_review", "needs_extending",
+        "missing soma", "in progress", "stopped"]  # complete / to_review / needs_extending / missing soma: SeaTable's words
 # every status word SeaTable uses (aedes_main fetch of 2026-11-15, lowercased): the sheet takes these as they are
 SEATABLE_STATUSES = ("adequate", "to_review", "to review", "needs_extending", "secondpass", "duplicate", "incomplete",
                      "missing soma", "fragment", "merge_error", "not_a_neuron", "proofread", "hard", "large_fragment",
@@ -49,7 +53,7 @@ SEATABLE_STATUSES = ("adequate", "to_review", "to review", "needs_extending", "s
 # the sheet's 'checked' (the checker's word, wiki: "the checker sets the status to checked") is not a SeaTable status:
 # there the same cell is 'adequate' or 'proofread' (David 2026-12-13: "Since the sheets have separate columns for
 # checking, it should be okay to replace 'checked' with 'proofread'/'adequate'")
-CHECKED_MEANS = frozenset({"adequate", "proofread"})
+CHECKED_MEANS = frozenset({"adequate", "proofread", "twigs_reviewed"})
 WHOLE_L2 = 100
 NO_COLLAPSE = ("PRs",)
 UPSTREAM = ("hop1_root_id", "upstream_PR")
@@ -85,12 +89,16 @@ REPEAT_LEAD = re.compile(r"^this id (appears|is repeated)( multiple times| throu
 
 def rank(st):
     t = s(st).lower()
+    if TWIGS_WORD.fullmatch(t.strip()):
+        t = TWIGS  # also keeps 'twigs reviewed' out of the 'review' catch below
     if t in RANK:
         return RANK.index(t)
     return RANK.index("review") if "review" in t else len(RANK)  # 'needs review by KT'; NEW / NEW-DUP / candidate last
 
 
 REVIEW_WORD = re.compile(r"(?:needs?|please|to)?[ _-]*review")
+TWIGS_WORD = re.compile(r"twigs?[ _-]*reviewed")  # 'twigs reviewed', 'twig_reviewed', 'Twigs-Reviewed' -> 'twigs_reviewed'
+TWIGS = "twigs_reviewed"
 
 
 def status_words(text):
@@ -100,6 +108,7 @@ def status_words(text):
     the update's own spelling fix never reads as a conflict (2026-12-23: SeaTable 'to review' / 'adequate; to_review'
     against the sheet's 'to_review' were reported by the bot)"""
     w = {x.strip().lower() for x in re.split(r"[;,]", s(text)) if x.strip()}
+    w = {TWIGS if TWIGS_WORD.fullmatch(x) else x for x in w}  # before the review rule: 'twigs reviewed' is no review request
     w = {"to_review" if REVIEW_WORD.fullmatch(x) else x for x in w}
     return {"to_review"} if "to_review" in w else w
 
