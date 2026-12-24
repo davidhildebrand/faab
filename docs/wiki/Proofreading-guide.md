@@ -73,7 +73,7 @@ When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "mi
 
 ## 5. Record it
 
-- **Sheet:** set the status (**adequate** when the backbone is done, **twigs_reviewed** after twig capture, **to_review** if you would like a second look), the pr_date, and a short note if needed (for example, "backbone seems fine"). Type dates year first (26-11-07), not day first.
+- **Sheet:** set the status (**adequate** when the backbone is done, **twigs_reviewed** only after twig capture, **to_review** if you would like a second look), the pr_date, and a short note if needed (for example, "backbone seems fine"). Type dates year first (26-11-07), not day first.
 - **Every change gets your name.** Whenever you change a row (status, xyz, notes), put your name in proofreader and the date in pr_date, even for a small change such as marking an orphan fragment "stopped". Unsigned changes can't be followed up.
 - **SeaTable:** if the cell is missing, add it with the [minimal annotation](README#minimal-annotation). If it is there, update its status and add your initials as proofreader (and as annotator if you also labeled it). Then write "added" in the sheet's SeaTable column.
 - **Checking:** the checker sets the status to **checked** and fills in chk_date and checker.
@@ -86,11 +86,11 @@ When you fix something the sheet flagged (a yellow "xyz off the cell" row, a "mi
 | in progress | someone is working on it (see proofreader) |
 | to_review | proofread, but a second look is requested (SeaTable's word; the update turns "review" or "needs review" into it) |
 | adequate | the backbone is proofread |
-| twigs_reviewed | the backbone is proofread and the cell has been run through twig capture at least once. This is the most complete status the optic lobe team uses |
+| twigs_reviewed | the backbone is proofread and the cell has been run through twig capture at least once. Use it only after twig capture. This is the most complete status the optic lobe team uses |
 | checked | finished and checked by a second person |
 | stopped | work stopped, for example an orphan fragment that can't be attached |
 
-There are two stages: mark a cell **adequate** once its backbone is proofread, and **twigs_reviewed** once it has also been through twig capture. Don't use "proofread" as a status any more. It was meant for the second stage and was often used for the first, so older rows that still say "proofread" may not have had twig capture.
+There are two stages. Mark a cell **adequate** once its backbone is proofread. Mark it **twigs_reviewed** only after it has also been run through twig capture at least once. A cell that has not been through twig capture stays **adequate**, however complete it looks.
 
 ## Questions
 

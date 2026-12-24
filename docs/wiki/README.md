@@ -170,8 +170,7 @@ Each reconstructed neuron should occupy one row. Before adding a new row, check 
 |---|---|
 | to_review | the default, before proofreading |
 | adequate | proofread to a usable standard. The optic lobe team marks a cell adequate once its backbone is proofread |
-| twigs_reviewed | optic lobe team: the backbone is proofread and the neuron has been run through twig capture at least once. The stage after adequate, and the most complete status the team uses |
-| proofread | no longer used by the optic lobe team (twigs_reviewed replaced it); older rows may still carry it |
+| twigs_reviewed | optic lobe team: the backbone is proofread and the neuron has been run through twig capture at least once. Use it only after twig capture. The stage after adequate, and the most complete status the team uses |
 | needs_extending | the neuron needs extending |
 | merge_error | the neuron needs a split |
 | complete | only for neurons judged entirely finished |
