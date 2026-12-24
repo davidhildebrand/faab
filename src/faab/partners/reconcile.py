@@ -120,6 +120,11 @@ def status_agrees(sheet, seatable):
     status_vs_seatable, so both draw the line in the same place"""
     if sheet == seatable:
         return True
+    # the sheet's older 'proofread' where SeaTable now says twigs_reviewed (David 2026-12-24: "I would trust any marked
+    # twigs_reviewed as having been through twig capture at this point"): no difference, SeaTable's word is written.
+    # 'proofread' against SeaTable's 'adequate' stays a difference for the people (was twig capture run or not?)
+    if sheet == {"proofread"} and seatable == {TWIGS}:
+        return True
     rest = sheet - {"checked"}
     return "checked" in sheet and bool(seatable) and seatable <= CHECKED_MEANS and (not rest or rest == seatable)
 
