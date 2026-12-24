@@ -120,7 +120,7 @@ def status_spelling(st, needs_word=NEEDS_EXT_DEFAULT):
     if any(REVIEW.fullmatch(p) for p in PARTS.split(low) if p):
         return REVIEW_WORD
     return low if low in STATUSES else st
-TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe)
+TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe), tab retired 2026-12-24 (list in data/mi1s_left_lobe.tsv; the name stays for old backups)
         "T4T5s",  # 2026-11-12, scripts/sheets/t4t5_tab.py
         "SynCutouts",  # 2026-12-01 scripts/sheets/cutouts_tab.py (David named the tab); only trimmed / dates fixed here
         PEOPLE.USERS_TAB)  # 2026-12-05: who each set of initials is (faab.partners.people), rewritten from the roster
