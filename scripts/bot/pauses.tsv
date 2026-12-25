@@ -1,0 +1,4 @@
+# Quiet periods of faab-ol-bot: during one the daily check still runs but posts nothing, to nobody.
+# One period per line: from<TAB>to<TAB>reason. Times are UTC; a date alone covers the whole day.
+# The daily check runs at 06:30 UTC, which is the evening before in the Americas.
+2026-12-25	2026-12-27	holiday break

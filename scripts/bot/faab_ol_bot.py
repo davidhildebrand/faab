@@ -115,7 +115,8 @@ Listener (--listen with --serve; David 2026-12-04): Socket Mode, so no open port
 @mentions and /faab-ol. Commands: check (every open issue now, new = not in the last daily post; at most once per 10
 minutes; the daily post's memory is not changed), cell ROOT_ID (the sheet's rows of one cell, also rows whose xyz is
 on it now: one CAVE call, >= 10 s apart), status, checks, settings, help; the owner only: off NAME / on NAME (a check),
-channel on|off, users on|off, report channel|dms|both, owner_on_dms copy|group|off, dm_repeat N. Answers always go by direct message,
+channel on|off, users on|off, report channel|dms|both, owner_on_dms copy|group|off, dm_repeat N, pause until DATE | A to B | off
+(quiet periods, see pauses(): the daily check runs but posts nothing; also scripts/bot/pauses.tsv). Answers always go by direct message,
 never into a channel, and an answer to anyone but the owner is copied to the owner (not with 'owner_on_dms' off); a greeting gets a hello and the list; whoever the bot does not
 answer now (may_use) gets no answer at all. Needs the slack_sdk package (pip install -e 'faab[bot]').
 Persistent mode (--serve, David 2026-11-15: run inside screen / tmux on the Ubuntu machine, like banc-bot): the process
@@ -496,7 +497,97 @@ def settings():
             "owner_on_dms": d.get("owner_on_dms") if d.get("owner_on_dms") in OWNER_ON_DMS else "copy",
             "dm_repeat": rep if isinstance(rep, int) and not isinstance(rep, bool) and 1 <= rep <= DM_REPEAT_MAX
             else DM_REPEAT,
-            "checks_off": {k: v for k, v in off.items() if k in TITLES}, "since": d.get("since") or {}}
+            "checks_off": {k: v for k, v in off.items() if k in TITLES}, "since": d.get("since") or {},
+            "pauses": [p for p in (d.get("pauses") or []) if isinstance(p, dict) and p.get("from") and p.get("to")]}
+
+
+PAUSE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pauses.tsv")
+PAUSE_USAGE = ("Say `pause until 2026-12-27` (from now through that day), `pause 2026-12-25 to 2026-12-27`, or "
+               "`pause off`. Dates are UTC; a time can follow a date (`2026-12-27 12:00`); a date alone covers the "
+               "whole day.")
+
+
+def pause_time(text, end=False):
+    """'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' (UTC) -> datetime, None when unreadable. A date alone is the start of that
+    day, or as an end the start of the next one (the whole day is covered)"""
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?", (text or "").strip())
+    if not m:
+        return None
+    try:
+        t = datetime.datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4] or 0), int(m[5] or 0), tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    return t + datetime.timedelta(days=1) if end and m[4] is None else t
+
+
+def pauses():
+    """quiet periods, [(from, to, reason, source)] in UTC (David 2026-12-25: "Can we make the bot pause during certain
+    periods? ... so people enjoy the holiday break"). During one the daily check still runs (sheet snapshot, the
+    in-progress history) but posts nothing: no report, no DMs, and nothing is marked as reported, so everything open
+    is reported at the first check after it. Checks on request and the other commands answer as usual.
+    Sources: scripts/bot/pauses.tsv in the repository (lines 'from<TAB>to<TAB>reason'; arrives with --pull and holds
+    for the next check without a restart, because each check is a fresh process) and the owner's `pause` command
+    (state/settings.json). Unreadable lines are ignored."""
+    out = []
+    if os.path.exists(PAUSE_FILE):
+        for ln in open(PAUSE_FILE, encoding="utf-8"):
+            p = [x.strip() for x in ln.rstrip("\n").split("\t")]
+            if ln.startswith("#") or len(p) < 2:
+                continue
+            a_, b_ = pause_time(p[0]), pause_time(p[1], end=True)
+            if a_ and b_ and b_ > a_:
+                out.append((a_, b_, p[2] if len(p) > 2 else "", "pauses.tsv"))
+    for p in settings().get("pauses", []):
+        a_, b_ = pause_time(p.get("from", "")), pause_time(p.get("to", ""))
+        if a_ and b_ and b_ > a_:
+            out.append((a_, b_, p.get("reason", ""), "the owner's `pause`"))
+    return sorted(out)
+
+
+def paused(now):
+    """the quiet period that holds now (the one ending last), or None"""
+    hits = [p for p in pauses() if p[0] <= now < p[1]]
+    return max(hits, key=lambda p: p[1]) if hits else None
+
+
+def pauses_text(now):
+    ps = [p for p in pauses() if p[1] > now]
+    if not ps:
+        return "none"
+    return "; ".join(f"{a_:%Y-%m-%d %H:%M} to {b_:%Y-%m-%d %H:%M} UTC" + (f" ({why})" if why else "") + f" [{src}]"
+                     + (" *now*" if a_ <= now else "") for a_, b_, why, src in ps)
+
+
+def switch_pause(user, arg, now):
+    """'pause ...' from the listener: (answer text, changed); only owner() may. 'until DATE', 'DATE to DATE', 'off'
+    (clears the owner's periods; a line in pauses.tsv is changed in the repository)"""
+    if not owner() or user != owner():
+        return "Only the bot's owner can pause the bot.", False
+    st = settings()
+    arg = (arg or "").strip()
+    fmt = "%Y-%m-%d %H:%M"
+    if arg in ("off", "none", "resume", "end", "stop"):
+        had = bool(st["pauses"])
+        st["pauses"] = []
+        save_settings(st)
+        left = pauses_text(now)
+        return ("The owner's quiet periods are cleared." if had else "There was no quiet period of yours to clear.") + (
+            "" if left == "none" else f" Still listed in `pauses.tsv` (changed in the repository): {left}.") + "\n" + settings_text(), had
+    m = re.fullmatch(r"(?:until|through|thru|to)\s+(.+)", arg)
+    m2 = re.fullmatch(r"(?:from\s+)?(.+?)\s+(?:to|until|through|thru|-)\s+(.+)", arg)
+    if m:
+        a_, b_ = now, pause_time(m[1], end=True)
+    elif m2:
+        a_, b_ = pause_time(m2[1]), pause_time(m2[2], end=True)
+    else:
+        return PAUSE_USAGE + f"\nQuiet periods now: {pauses_text(now)}.", False
+    if not a_ or not b_ or b_ <= a_ or b_ <= now:
+        return "I could not read those dates, or the period is over already. " + PAUSE_USAGE, False
+    st["pauses"] = [p for p in st["pauses"] if (pause_time(p.get("to", "")) or now) > now] + [
+        {"from": f"{a_:{fmt}}", "to": f"{b_:{fmt}}", "by": user, "since": f"{now:{fmt}} UTC"}]
+    save_settings(st)
+    return (f"Quiet from {a_:{fmt}} to {b_:{fmt}} UTC: the daily check runs but posts nothing, to nobody. Everything "
+            f"open is reported at the first check after that.\n" + settings_text()), True
 
 
 def save_settings(d):
@@ -1293,6 +1384,8 @@ HELP = ("*faab-ol-bot* reads the FAAB optic-lobe tracking sheet; it never edits 
         "daily DMs go to a group DM with the owner in it, or neither\n"
         "• `dm_repeat N`: an issue a person already got by DM is sent to them again after N days if it is still open "
         "(1 = every day)\n"
+        "• `pause until 2026-12-27` / `pause 2026-12-25 to 2026-12-27` / `pause off`: a quiet period (UTC, whole "
+        "days): the daily check runs but posts nothing, to nobody\n"
         "• `help`: this list")
 OWNER_ON_DMS_TEXT = {
     "copy": "each person gets a 1:1 DM, and the owner a copy (daily DMs in the thread under the owner's report, "
@@ -1323,7 +1416,9 @@ def settings_text():
             + OWNER_ON_DMS_TEXT[st["owner_on_dms"]] + "\n"
             + "• `dm_repeat` *" + str(st["dm_repeat"]) + "*" + since("dm_repeat") + ": " + dm_repeat_text(st["dm_repeat"])
             + "\n"
-            + "• checks off: " + (", ".join(f"`{k}`" for k in off) if off else "none"))
+            + "• checks off: " + (", ".join(f"`{k}`" for k in off) if off else "none") + "\n"
+            + "• `pause` (quiet periods: the daily check runs but posts nothing): "
+            + pauses_text(datetime.datetime.now(datetime.timezone.utc)))
 
 
 def dm_repeat_text(n):
@@ -1509,6 +1604,8 @@ def parse_command(text):
         return words[0], ""
     if words[0] in ("channel", "users") and len(words) > 1 and words[1] in ("on", "off"):
         return words[0], words[1]
+    if words[0] in ("pause", "quiet", "resume", "unpause"):  # 'pause until 2026-12-27', 'pause A to B', 'pause off', 'resume'
+        return "pause", ("off" if words[0] in ("resume", "unpause") else " ".join(words[1:]))
     if words[0] == "report":
         return "report", (words[1] if len(words) > 1 else "")
     if words[0] in ("dm_repeat", "dm-repeat", "repeat", "remind") or words[:2] == ["dm", "repeat"]:
@@ -1798,6 +1895,10 @@ def serve(a):
                 answer, changed = switch_dm_repeat(user, arg, utcnow())
                 log(f"listener: dm_repeat {arg}" + ("" if changed else " not done"))
                 say(where, answer)
+            elif cmd == "pause":
+                answer, changed = switch_pause(user, arg, utcnow())
+                log(f"listener: pause {arg}" + ("" if changed else " not done"))
+                say(where, answer)
             elif cmd == "hello":
                 say(where, "Hi! " + HELP)
             elif cmd == "thanks":
@@ -1948,6 +2049,11 @@ def main():
     else:
         book, source = a.book, f"backup {os.path.basename(a.book)[:19]}"
     keep = a.live and not a.all and not a.no_state  # the daily check (not a manual one, not a test run)
+    quiet = paused(when) if a.post else None
+    if quiet:  # a quiet period (pauses()): the check runs, nothing is posted or marked as reported
+        print(f"quiet period until {quiet[1]:%Y-%m-%d %H:%M} UTC" + (f" ({quiet[2]})" if quiet[2] else "")
+              + f", from {quiet[3]}: the check runs, nothing is posted")
+        a.post = False
     if keep and a.snapshot:  # a dated copy of the live sheet every day (David 2026-12-18): backups + history (~1 MB)
         os.makedirs(os.path.join(OUT, "snapshots"), exist_ok=True)
         shutil.copy2(book, os.path.join(OUT, "snapshots", f"{stamp}_FAAB_OpticLobeTargets_BotSnapshot.xlsx"))
