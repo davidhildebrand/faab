@@ -32,7 +32,7 @@ TAB = "TwigSub"
 CACHE = fig("twigsub_roots.json")
 GAP = 15.0
 ID = re.compile(r"\d{18}")
-PIECES = re.compile(r"^now \d+ pieces; the largest is listed")
+PIECES = re.compile(r"^(now \d+ pieces; the largest is listed|split since: the main piece is listed)")  # this script's own notes, old and new wording
 RANK = {"checked": 0, "twigs_reviewed": 1, "proofread": 1, "complete": 2, "adequate": 2, "review": 3, "to_review": 3, "in progress": 4,
         "needs_extending": 5, "incomplete": 5, "missing soma": 6, "stopped": 7, "new": 8, "candidate": 8}
 
@@ -148,8 +148,10 @@ def main():
     for r, i in rows:
         e = cache[i]
         now = chosen(e)
-        note = (f"now {len(e['now'])} pieces; the largest is listed ({max(e['sizes'])} of {sum(e['sizes'])} chunks)" if len(e["now"]) > 1
-                else "" if now else e["how"])
+        # sizes are L2 chunk counts of today's roots (a size measure), not shares of the old root
+        rest = sorted(e["sizes"], reverse=True)[1:] if len(e["now"]) > 1 else []
+        note = (f"split since: the main piece is listed ({max(e['sizes'])} chunks); {len(rest)} smaller piece"
+                f"{'' if len(rest) == 1 else 's'} split off ({', '.join(map(str, rest))} chunks)" if rest else "" if now else e["how"])
         status = ""
         if now and now in st.index and st.at[now, "status"]:
             status = st.at[now, "status"]
