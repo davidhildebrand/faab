@@ -14,10 +14,15 @@ CAVE users by the roster's initials.
           T4 / T5     the T4T5s tab by putative type and confidence
           inputs      for ALL proofread T4 cells, and for all proofread T5 cells: the cells that make >= 3 synapses
                       onto one of them, by kind (Mi-like, Tm-like, lamina cells, ... from the annotation or the
-                      SeaTable label; 'not yet tracked' = on neither), and the share of their input synapses that
-                      comes from proofread cells. The PR group 1 targets are reported as a subset.
+                      SeaTable label), each with its total, its proofread count and what is new in the window; the
+                      ones on neither the sheet nor SeaTable ('not listed') split into whole cells and small pieces
+                      (cell-sized = at least the output synapses of the smallest 5% of the proofread partners);
+                      and the share of the input synapses that comes from proofread cells. The PR group 1 targets
+                      are reported as a subset (partners have been listed for the home column only).
           pathways    ON = proofread photoreceptors -> proofread lamina cells -> proofread medulla cells -> proofread
-                      T4 cells, every step >= 3 synapses; OFF = the same onto T5 cells
+                      T4 cells, every step >= 3 synapses; OFF = the same onto T5 cells. 'chain' = per step the
+                      proofread cells (new in the window; Mi-like / Tm-like / other for the medulla step) and the
+                      listed cells still to proofread (not started / in work): the deck's diagram
           proofreaders  top initials by cells proofread and by cells checked in the window
         -> figures/updates/<stamp>_biweekly_metrics.json, _scenes.json (cells per picture), _state.tsv (cell, status:
            the baseline of the next run)
@@ -53,6 +58,8 @@ from faab.config import fig
 from faab.partners.sheet import cell_text as s, scan_book, utc_stamp
 
 DONE = ("adequate", "twigs_reviewed", "proofread")
+NOT_STARTED = ("", "new", "new-dup", "candidate")
+STOPPED = ("stopped", "merge_error", "missing soma")
 RANK = {"checked": 0, "twigs_reviewed": 1, "proofread": 1, "complete": 2, "adequate": 2, "review": 3, "to_review": 3, "in progress": 4,
         "needs_extending": 5, "incomplete": 5, "missing soma": 6, "stopped": 7, "new": 8, "candidate": 8, "": 9}
 TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "LMCs", "T4T5s", "T2T3s")
@@ -145,6 +152,15 @@ def cmd_metrics(a):
     is_done = lambda c: c in done or (c not in C and c in st_done)  # noqa: E731
     tracked = lambda c: c in C or c in ST.index  # noqa: E731
 
+    def state(c):
+        """done / not listed (on neither the sheet nor SeaTable) / not started / in work / stopped"""
+        if is_done(c):
+            return "done"
+        if not tracked(c):
+            return "not listed"
+        st = C[c]["status"] if c in C else ST.at[c, "status"].lower()
+        return "not started" if st in NOT_STARTED else "stopped" if st in STOPPED else "in work"
+
     def grp(c):
         if c in C:
             g = group_of(C[c]["annotation"], C[c]["tabs"])
@@ -209,28 +225,65 @@ def cmd_metrics(a):
         n = I.groupby(["pre", "post"]).size().rename("n").reset_index()
         return n[n.n >= 3], I
 
-    M["inputs"], M["pathway"], scenes = {}, {}, {}
+    def outputs_of(ids):
+        """{cell: its output synapses in the whole data set}: how big a piece is"""
+        if not ids:
+            return {}
+        O = snap.synapses(pre=[int(c) for c in ids], when=tag)
+        n = O.groupby(O.pre_root.astype(str)).size()
+        return {c: int(n.get(c, 0)) for c in ids}
+
+    def stage(name, cells, **more):
+        """one step of a chain: its proofread cells (and how many are new), and the listed ones still to proofread"""
+        cells = sorted(set(cells))
+        st = collections.Counter(state(c) for c in cells)
+        d = [c for c in cells if is_done(c)]
+        return dict(stage=name, done=len(d), new=len(set(d) & new_done), not_started=st["not started"], in_work=st["in work"],
+                    stopped=st["stopped"], not_listed=st["not listed"], **more)
+
+    M["inputs"], M["pathway"], M["chain"], scenes = {}, {}, {}, {}
     for k, name in (("T4", "ON"), ("T5", "OFF")):
         P, I = strong_inputs(T[k])
         pre = sorted(set(P.pre))
         g = {c: grp(c) for c in pre}
         by = collections.Counter(g.values())
         by_done = collections.Counter(g[c] for c in pre if is_done(c))
+        by_new = collections.Counter(g[c] for c in pre if c in new_done)
+        by_wait = collections.Counter(g[c] for c in pre if state(c) in ("not started", "in work"))
         hp = P[P.post.isin(home[k])]
+        # the partners that are on neither the sheet nor SeaTable: whole cells nobody listed yet, or small pieces?
+        # 'cell-sized' = at least as many output synapses as the smallest 5% of the proofread partners
+        size = outputs_of([c for c in pre if is_done(c) or not tracked(c)])
+        mark = float(np.percentile([size[c] for c in pre if is_done(c)], 5)) if any(is_done(c) for c in pre) else 0.0
+        un = [c for c in pre if not tracked(c)]
+        big = {c for c in un if size[c] >= mark}
+        on_T = P.groupby("pre").n.sum()
         M["inputs"][k] = dict(cells_of_kind=len(T[k]), partners=len(pre), partners_done=sum(is_done(c) for c in pre),
                               partners_new=len(set(pre) & new_done), by_group=dict(by), done_by_group=dict(by_done),
+                              new_by_group=dict(by_new), waiting_by_group=dict(by_wait),
+                              not_listed=dict(cell_sized=len(big), small=len(un) - len(big), size_mark=round(mark),
+                                              synapses_cell_sized=int(on_T.reindex(sorted(big)).sum()),
+                                              synapses_small=int(on_T.reindex(sorted(set(un) - big)).sum())),
                               synapses=int(len(I)), synapses_from_done=int(I.pre.map(is_done).sum()),
-                              synapses_from_tracked=int(I.pre.map(tracked).sum()), checkpoint=tag,
+                              synapses_from_tracked=int(I.pre.map(tracked).sum()), synapses_strong=int(P.n.sum()), checkpoint=tag,
                               home=dict(targets=len(home[k]), partners=int(hp.pre.nunique()), partners_done=int(sum(is_done(c) for c in set(hp.pre)))))
         # the pathway: proofread cells only, >= 3 synapses at every step
+        med_all = [c for c in pre if g[c] not in ("T4 / T5", "lamina cells", "photoreceptors")]
         med = [c for c in pre if is_done(c) and g[c] in ("Mi-like", "Tm-like", "other typed", "unknown")]
-        lam_direct = [c for c in pre if is_done(c) and g[c] == "lamina cells"]
+        lam_direct = [c for c in pre if g[c] == "lamina cells"]
         P2, _ = strong_inputs(med) if med else (pd.DataFrame(columns=["pre", "post", "n"]), None)
-        lam_all = sorted(set(P2.pre))
-        lam = sorted({c for c in lam_all if is_done(c) and grp(c) == "lamina cells"} | set(lam_direct))
+        lam_all = sorted({c for c in set(P2.pre) if tracked(c) and grp(c) == "lamina cells"} | set(lam_direct))
+        lam = [c for c in lam_all if is_done(c)]
         P3, _ = strong_inputs(lam) if lam else (pd.DataFrame(columns=["pre", "post", "n"]), None)
-        prs = sorted({c for c in set(P3.pre) if is_done(c) and grp(c) == "photoreceptors"})
+        prs_all = sorted({c for c in set(P3.pre) if tracked(c) and grp(c) == "photoreceptors"})
+        prs = [c for c in prs_all if is_done(c)]
         M["pathway"][name] = {"photoreceptors": len(prs), "lamina cells": len(lam), "medulla cells": len(med), f"{k} cells": len(T[k])}
+        kinds = collections.Counter("Mi-like" if g[c] == "Mi-like" else "Tm-like" if g[c] == "Tm-like" else "other" for c in med)
+        # every step: the cells that make >= 3 synapses onto a proofread cell of the next step (kind from the labels,
+        # so the lamina and photoreceptor steps count listed cells only)
+        M["chain"][name] = [stage("photoreceptors", prs_all), stage("lamina cells", lam_all),
+                            stage("medulla cells", med_all, kinds=dict(kinds), not_listed_cell_sized=len(big & set(med_all))),
+                            dict(stage=f"{k} cells", done=len(T[k]), new=len(T[k] & new_done), candidates=int(census[k]["all"]))]
         lay = lambda nm, ids, col: dict(name=nm, color=col, ids=sorted(ids))  # noqa: E731
         scenes[f"inputs_{k}"] = dict(title=f"Proofread cells presynaptic to the {k} cells", layers=[lay(f"{k} cells", T[k], COLOR[k])] + [
             lay(n, [c for c in pre if is_done(c) and g[c] == n], COLOR[n]) for n in GROUPS if n not in ("T4 / T5", "not yet tracked")
@@ -270,11 +323,16 @@ def cmd_metrics(a):
             for p in e["checkers"]:
                 ck[p] += 1
     M["proofreaders_top"], M["checkers_top"], M["people_active"] = pr.most_common(5), ck.most_common(5), len(pr)
+    if a.edits_from:  # a rerun on the same workbook and window: keep the edit counts instead of asking CAVE again
+        old = json.load(open(a.edits_from))
+        if (old.get("book"), old.get("since"), old.get("until")) != (M["book"], M["since"], M["until"]):
+            raise SystemExit("--edits-from: that metrics file is of another workbook or window; run the edits command instead")
+        M["edits"] = old["edits"]
     out = fig(f"{stamp}_biweekly_metrics.json")
     json.dump(M, open(out, "w"), indent=1)
     json.dump(scenes, open(out.replace("_metrics.json", "_scenes.json"), "w"), indent=1)
     pd.DataFrame([dict(cell=c, status=e["status"]) for c, e in sorted(C.items())]).to_csv(out.replace("_metrics.json", "_state.tsv"), sep="\t", index=False)
-    print(json.dumps({k: v for k, v in M.items() if k not in ("proofreaders_top", "checkers_top")}, indent=1))
+    print(json.dumps({k: v for k, v in M.items() if k not in ("proofreaders_top", "checkers_top", "edits")}, indent=1))
     print("top proofreaders / checkers: counted, in the metrics file (initials are not printed)")
     print("scenes:", {k: (sum(len(l["ids"]) for l in v["layers"]), round(v.get("extent_um", 0))) for k, v in scenes.items()})
     print("written", out)
@@ -441,6 +499,14 @@ p { font-size: 30px; line-height: 1.35; margin: 0 0 16px 0; }
 table { width: 720px; font-size: 28px; margin: 0 0 24px 0; }
 .third table { width: 512px; }
 .link { font-size: 26px; margin: 16px 0 0 0; }
+.chain { display: flex; gap: 16px; align-items: stretch; margin: 0 0 24px 0; }
+.stage { background: #FFFFFF; border-radius: 12px; padding: 20px 22px; width: 300px; box-sizing: border-box; }
+.stage.wide { width: 548px; }
+.stage p { font-size: 24px; line-height: 1.25; margin: 0; }
+.stage .name { font-size: 26px; font-weight: 600; margin: 0 0 6px 0; }
+.stage .top { display: flex; gap: 16px; align-items: center; margin: 0 0 6px 0; }
+.stage .big { font-family: 'Space Grotesk', sans-serif; font-size: 64px; line-height: 1; font-weight: 600; color: #0072B2; margin: 0; }
+.arrow { font-size: 48px; line-height: 1; width: 40px; margin: 0; align-self: center; text-align: center; color: #5A6070; }
 """
 NICE = {"unknown": "not yet typed", "other typed": "other typed cells", "T4 / T5": "T4 or T5 cells"}
 
@@ -489,28 +555,67 @@ def cmd_deck(a):
                  f'<table><tr><th>type</th><th>candidates</th><th>confident</th><th>proofread</th><th>new</th></tr>{trs}</table>\n'
                  f'<p class="small">Candidates send most of their output to the lobula plate. Confident: typed by a person, or matching T4 or T5 in wiring, '
                  f'size, and shape.</p>\n</div>\n<div class="right">{shot(IMG, L, "t4t5_done")}</div>\n</div>\n</section>')
+    plus = lambda n: f"+{n:,}" if n else "0"  # noqa: E731
     for k in ("T4", "T5"):
         x = M["inputs"][k]
-        show = [n for n in GROUPS if x["by_group"].get(n)]
-        rows_ = f'<tr><td>{dot(COLOR[k])}{k} cells</td><td>{x["cells_of_kind"]}</td><td>{x["cells_of_kind"]}</td></tr>'
+        show = [n for n in GROUPS if x["by_group"].get(n) and n != "not yet tracked"]
         drawn = {re.sub(r" \(\d+.*\)$", "", l["name"]) for l in L["inputs_" + k]["layers"]}  # a dot only for what the picture shows
         nice = dict(NICE, **{"T4 / T5": "other T4 or T5 cells"})
-        rows_ += "".join(f'<tr><td>{dot(COLOR[n] if n in drawn else "")}{esc(nice.get(n, n))}</td><td>{x["by_group"].get(n, 0):,}</td>'
-                         f'<td>{x["done_by_group"].get(n, 0):,}</td></tr>' for n in show)
+        rows_ = "".join(f'<tr><td>{dot(COLOR[n] if n in drawn else "")}{esc(nice.get(n, n))}</td><td>{x["by_group"].get(n, 0):,}</td>'
+                        f'<td>{x["done_by_group"].get(n, 0):,}</td><td>{plus(x.get("new_by_group", {}).get(n, 0))}</td></tr>' for n in show)
+        nl = x.get("not_listed")
+        if nl:  # on neither the sheet nor SeaTable: whole cells nobody listed yet, and small pieces
+            rows_ += (f'<tr><td>not listed: large</td><td>{nl["cell_sized"]:,}</td><td>0</td><td>0</td></tr>'
+                      f'<tr><td>not listed: small</td><td>{nl["small"]:,}</td><td>0</td><td>0</td></tr>')
+        elif x["by_group"].get("not yet tracked"):
+            rows_ += f'<tr><td>not listed yet</td><td>{x["by_group"]["not yet tracked"]:,}</td><td>0</td><td>0</td></tr>'
+        rest = x["cells_of_kind"] - x["home"]["targets"]
         S[f"in{k}"] = (f'<section id="in{k}">\n<h2>What feeds the {k} cells</h2>\n<div class="cols">\n<div class="left">\n'
-                       f'<p>{x["partners"]:,} cells make 3 or more synapses onto one of our {x["cells_of_kind"]} proofread {k} cells. '
-                       f'{x["partners_done"]:,} of them are proofread.</p>\n'
-                       f'<table><tr><th>kind</th><th>cells</th><th>proofread</th></tr>{rows_}</table>\n'
-                       f'<p class="small">{pct(x["synapses_from_done"], x["synapses"])} of the {x["synapses"]:,} input synapses come from proofread cells. '
-                       f'The {x["home"]["targets"]} {k} cells of the home column alone: {x["home"]["partners"]} such partners, {x["home"]["partners_done"]} proofread.</p>\n</div>\n'
+                       f'<p>{x["partners"]:,} cells or pieces make 3 or more synapses onto one of our {dot(COLOR[k])}{x["cells_of_kind"]} proofread {k} cells. '
+                       f'{x["partners_done"]:,} are proofread, {x["partners_new"]:,} of them in these two weeks.</p>\n'
+                       f'<table><tr><th>kind</th><th>all</th><th>proofread</th><th>new</th></tr>{rows_}</table>\n'
+                       f'<p class="small">Listed so far: the partners of the home column ({x["home"]["targets"]} {k} cells, {x["home"]["partners"]} partners, '
+                       f'{x["home"]["partners_done"]} proofread), not those of the other {rest}. Large: the size of a cell. '
+                       f'Proofread cells make {pct(x["synapses_from_done"], x["synapses"])} of all input synapses.</p>\n</div>\n'
                        f'<div class="right">{shot(IMG, L, "inputs_" + k)}</div>\n</div>\n</section>')
+    # the chain as a diagram: one row of boxes per pathway
+    ch = M.get("chain")
+    if ch:
+        def box(st, color, wide=False):
+            waiting = st.get("not_started", 0) + st.get("in_work", 0)
+            lines = [f'<p class="name">{dot(color)}{esc(st["stage"])}</p>',
+                     f'<div class="top"><p class="big">{st["done"]:,}</p><div class="by"><p>proofread</p><p>{plus(st["new"])} new</p></div></div>']
+            if "kinds" in st:
+                lines.append("<p>" + ", ".join(f'{st["kinds"].get(n, 0)} {n}' for n in ("Mi-like", "Tm-like", "other")) + "</p>")
+            if "candidates" in st:
+                lines.append(f'<p>of {st["candidates"]:,} candidates</p>')
+            elif wide:
+                lines.append(f'<p>{waiting:,} more listed ({st.get("not_started", 0):,} not started)</p>')
+                if st.get("not_listed_cell_sized"):
+                    lines.append(f'<p>{st["not_listed_cell_sized"]:,} cell-sized pieces not listed yet</p>')
+            else:
+                lines += [f'<p>{waiting:,} more listed</p>', f'<p>({st.get("not_started", 0):,} not started)</p>']
+            return f'<div class="stage{" wide" if wide else ""}">' + "".join(lines) + "</div>"
+
+        rows_ = ""
+        for name, k in (("ON", "T4"), ("OFF", "T5")):
+            cols = [COLOR["photoreceptors"], COLOR["lamina cells"], COLOR["medulla cells"], COLOR[k]]
+            boxes = [box(st, c, wide="kinds" in st) for st, c in zip(ch[name], cols)]
+            rows_ += f'<h3>{name} pathway</h3>\n<div class="chain">' + '<p class="arrow">&#8594;</p>'.join(boxes) + "</div>\n"
+        S["chain"] = (f'<section id="chain">\n<h2>From photoreceptors to T4 and T5</h2>\n{rows_}'
+                      f'<p class="small">Each step: cells that make 3 or more synapses onto a proofread cell of the next step. New: proofread in these two weeks.</p>\n</section>')
     for name, k in (("ON", "T4"), ("OFF", "T5")):
         p = M["pathway"][name]
         col = {"photoreceptors": COLOR["photoreceptors"], "lamina cells": COLOR["lamina cells"], "medulla cells": COLOR["medulla cells"], f"{k} cells": COLOR[k]}
-        rows_ = "".join(f'<tr><td>{dot(col[n])}{esc(n)}</td><td>{v:,}</td></tr>' for n, v in p.items())
+        if ch:
+            rows_ = "".join(f'<tr><td>{dot(col[st["stage"]])}{esc(st["stage"])}</td><td>{st["done"]:,}</td><td>{plus(st["new"])}</td></tr>' for st in ch[name])
+            head = "<tr><th>stage</th><th>proofread</th><th>new</th></tr>"
+        else:
+            rows_ = "".join(f'<tr><td>{dot(col[n])}{esc(n)}</td><td>{v:,}</td></tr>' for n, v in p.items())
+            head = "<tr><th>stage</th><th>proofread cells</th></tr>"
         S[f"path{name}"] = (f'<section id="path{name}">\n<h2>The {name} pathway so far</h2>\n<div class="cols">\n<div class="left">\n'
                             f'<p>Every proofread cell on a chain from photoreceptors to {k} cells, with 3 or more synapses at each step.</p>\n'
-                            f'<table><tr><th>stage</th><th>proofread cells</th></tr>{rows_}</table>\n</div>\n'
+                            f'<table>{head}{rows_}</table>\n<p class="small">New: proofread in these two weeks.</p>\n</div>\n'
                             f'<div class="right">{shot(IMG, L, "pathway_" + name)}</div>\n</div>\n</section>')
     top = lambda lst: "".join(f'<tr><td>{esc(p)}</td><td>{n:,}</td></tr>' for p, n in lst[:3])  # noqa: E731
     E = M.get("edits")
@@ -527,7 +632,7 @@ def cmd_deck(a):
              "title": f"Optic lobe progress, {M['since']} to {M['until']}", "order": list(S), "cover": "cover",
              "sections": {"s1": {"description": "What the team proofread in two weeks", "start": "cover"},
                           "s2": {"description": "The T4 and T5 cells and what feeds them", "start": "t4t5"},
-                          "s3": {"description": "The ON and OFF pathways, and the people", "start": "pathON"}},
+                          "s3": {"description": "The ON and OFF pathways, and the people", "start": "chain" if "chain" in S else "pathON"}},
              "faces": {"inter": {"family": "Inter", "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap"},
                        "space-grotesk": {"family": "Space Grotesk", "href": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&display=swap"}},
              "designSystems": []}
@@ -547,6 +652,7 @@ def main():
     p.add_argument("--until")
     p.add_argument("--baseline")
     p.add_argument("--state")
+    p.add_argument("--edits-from", help="a metrics file of the same workbook and window whose edit counts to keep")
     p = sub.add_parser("edits")
     p.add_argument("metrics")
     p = sub.add_parser("links")
