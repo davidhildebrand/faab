@@ -129,10 +129,12 @@ def status_spelling(st, needs_word=NEEDS_EXT_DEFAULT):
 TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe), tab retired 2026-12-24 (list in data/mi1s_left_lobe.tsv; the name stays for old backups)
         "T4T5s",  # 2026-11-12, scripts/sheets/t4t5_tab.py
         "T2T3s",  # 2026-12-25, scripts/sheets/t2t3_tab.py (David 2026-12-24: "add the T2T3 tab", "Let's make it T2T3s")
+        "TwigSub",  # 2026-12-25 David's twig capture run list; filled by scripts/sheets/twigsub_tab.py before the sync, only trimmed / exported here
         "SynBox", "SynCutouts",  # 2026-12-01 scripts/sheets/cutouts_tab.py; only trimmed / dates fixed here. David renamed SynCutouts to SynBox (seen in the 2026-12-25 backup); the old name stays for old backups
         PEOPLE.USERS_TAB)  # 2026-12-05: who each set of initials is (faab.partners.people), rewritten from the roster
 CUTOUTS_TABS = ("SynBox", "SynCutouts")
 CUTOUTS_TAB = CUTOUTS_TABS[0]
+NO_HEADER_TABS = CUTOUTS_TABS + ("TwigSub",)  # tabs without a tracking header row (no xyz): trimmed and exported only
 EDGE_WS = re.compile(r"^[\s ]+|[\s ]+$")
 
 
@@ -149,7 +151,7 @@ def tidy_text(wb, B):
             for c in row:
                 if isinstance(c.value, str) and EDGE_WS.search(c.value):
                     # written directly: B.put compares cell_text, which strips, so it would see no change
-                    col = (c.column_letter if tab in CUTOUTS_TABS
+                    col = (c.column_letter if tab in NO_HEADER_TABS
                            else s(ws.cell(B.header_row(tab, c.row), c.column).value) or c.column_letter)
                     B.log.append(dict(tab=tab, row=c.row, column=col, old=c.value, new=EDGE_WS.sub("", c.value),
                                       why="trimmed whitespace"))

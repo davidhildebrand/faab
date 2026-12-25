@@ -137,6 +137,13 @@ def main():
         book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
         tabs_h = re.search(r"changed tabs: ?(.*)", out).group(1).split()
         export = ["--export", *dict.fromkeys((export[1:] if export else a.export) + tabs_h)] if tabs_h or export else export
+    # every update (David 2026-12-25: "TwigSub root_id_curr update should continue to run later"): the twig capture
+    # run list's root_id_curr / status; a few CAVE calls unless new ids were added
+    out = run("twigsub", [os.path.join(HERE, "twigsub_tab.py"), book], stamp)
+    hit = re.search(r"full workbook (\S+\.xlsx)", out)
+    if hit:
+        book = hit.group(1)
+        export = ["--export", *dict.fromkeys((export[1:] if export else a.export) + ["TwigSub"])]
     out = run("seatable_match", [os.path.join(HERE, "seatable_match.py"), book], stamp)
     match = re.search(r"written (\S+_seatable_match\.tsv)", out).group(1)
     out = run("cell_consistency", [os.path.join(HERE, "cell_consistency.py"), book], stamp)
