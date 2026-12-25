@@ -1,4 +1,6 @@
 """Tidy faab/figures: keep what the code reads and the newest of each stamped series, archive the rest (never delete).
+Exception since 2026-12-25 (David): what leaves figures/sheets goes to the macOS Trash (faab.trash; recoverable until
+he empties it) instead of the archive, and figures/archive/TRASHED.tsv lists it.
 
 KEEP at the top level of figures/:
   - every entry whose name matches a file name in the repo code (src, scripts, scratch), f-string placeholders and
@@ -21,6 +23,9 @@ import re
 import shutil
 
 from faab.config import FIG_TOPICS
+from faab.trash import to_trash
+
+TRASH_TOPICS = ("sheets",)  # topic folders whose tidied files go to the Trash instead of figures/archive
 
 REPO =os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 FAAB = os.path.dirname(REPO)
@@ -92,11 +97,18 @@ def main():
             keep.append(n)  # read by the code, or named in the notes (deliverables such as html pages)
         else:
             moves.append((n, "outputs"))
+    # sheet files go to the Trash, not to the archive (David 2026-12-25: "Going forward, let's 'tidy' them into the
+    # Trash, which can be recovered until I empty it"); figures/archive/TRASHED.tsv lists what went and when
+    trash = [n for n, _ in moves if n.split("/")[0] in TRASH_TOPICS]
+    moves = [(n, k) for n, k in moves if n not in trash]
     dest = os.path.join(FIG, "archive", datetime.date.today().strftime("%Y%m%d") + a.suffix)
     print(f"figures: {len(names)} entries; keep {len(keep)}; archive {len(moves)} -> {os.path.relpath(dest, REPO)} "
-          f"(superseded {sum(k == 'superseded' for _, k in moves)}, outputs {sum(k == 'outputs' for _, k in moves)})")
+          f"(superseded {sum(k == 'superseded' for _, k in moves)}, outputs {sum(k == 'outputs' for _, k in moves)}); "
+          f"to the Trash {len(trash)} ({', '.join(TRASH_TOPICS)})")
     for n, k in moves:
         print(f"  {k:10s} {n}")
+    for n in trash:
+        print(f"  {'trash':10s} {n}")
     for f in files:
         s = open(f, encoding="utf-8").read()
         t = s
@@ -117,7 +129,9 @@ def main():
                 os.makedirs(os.path.join(dest, k), exist_ok=True)
                 shutil.move(os.path.join(FIG, n), os.path.join(dest, k, base(n)))
                 fh.write(f"{n}\t{os.path.relpath(os.path.join(dest, k, base(n)), FIG)}\n")
-    print(f"done; figures now holds {len(names) - len(moves)} kept entries")
+    if trash:
+        to_trash([os.path.join(FIG, n) for n in trash], log=os.path.join(FIG, "archive", "TRASHED.tsv"))
+    print(f"done; figures now holds {len(names) - len(moves) - len(trash)} kept entries")
 
 
 if __name__ == "__main__":

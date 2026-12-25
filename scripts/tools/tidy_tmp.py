@@ -1,4 +1,6 @@
 """Tidy FAAB/tmp: keep only what the repo code reads from tmp, archive everything else (never delete).
+Exception since 2026-12-25 (David): workbooks (.xlsx and other sheet files) go to the macOS Trash (faab.trash;
+recoverable until he empties it) instead of archive/<date>/sheets, and tmp/archive/TRASHED.tsv lists them.
 
 KEEP (stays in tmp/): every tmp entry whose name appears in the repo code (faab/src, faab/scripts, faab/scratch: e.g.
 pr_groups_pasted.tsv, nuclei_v1_aedes_v542.tsv, paths_cache, t4t5_knn.tsv), the newest *_Backup.xlsx workbook,
@@ -14,8 +16,9 @@ import glob
 import os
 import re
 import shutil
+import sys
 
-FAAB = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+FAAB =os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 REPO = os.path.join(FAAB, "faab")
 TMP = os.path.join(FAAB, "tmp")
 
@@ -96,6 +99,11 @@ def main():
     print(f"tmp: {len(os.listdir(TMP))} entries; keep {sorted(k for k in keep if os.path.exists(os.path.join(TMP, k)))}")
     print(f"archive -> {os.path.relpath(dest, FAAB)}: {len(moves)} entries "
           f"{ {k: sum(1 for _, x in moves if x == k) for k in sorted({x for _, x in moves})} }")
+    # workbooks ('sheets') go to the Trash, not to the archive (David 2026-12-25: "Going forward, let's 'tidy' them
+    # into the Trash, which can be recovered until I empty it"); tmp/archive/TRASHED.tsv lists what went and when
+    trash = [n for n, k in moves if k == "sheets"]
+    moves = [(n, k) for n, k in moves if k != "sheets"]
+    print(f"to the Trash: {len(trash)} workbooks")
     for n, k in moves:
         refs[n] = os.path.relpath(os.path.join(dest, k, n), FAAB)
     if a.fix_refs:
@@ -103,6 +111,10 @@ def main():
     if not a.apply:
         print("dry run; rerun with --apply")
         return
+    if trash:
+        sys.path.insert(0, os.path.join(REPO, "src"))
+        from faab.trash import to_trash
+        to_trash([os.path.join(TMP, n) for n in trash], log=os.path.join(TMP, "archive", "TRASHED.tsv"))
     if moves:
         os.makedirs(dest, exist_ok=True)
         with open(os.path.join(dest, "MANIFEST.tsv"), "a", encoding="utf-8") as fh:
