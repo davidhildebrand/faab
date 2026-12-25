@@ -48,7 +48,7 @@ _spec.loader.exec_module(SS)
 ORDER = ["twigs_reviewed", "proofread", "adequate", "checked", "to_review", "in progress", "needs_extending", "stopped",
          "NEW", "candidate", "other", "(blank)"]  # twigs_reviewed: after twig capture, the team's most complete (2026-12-24)
 DONE = ["twigs_reviewed", "proofread", "adequate"]  # most advanced first
-SKIP_TABS = {"SynCutouts", "Users"}
+SKIP_TABS = {"SynBox", "SynCutouts", "TwigSub", "Users"}  # SynBox = SynCutouts renamed (2026-12-25 backup); TwigSub = David's twig capture run list
 LEFT_TABS = {"Mi1s_L"}
 stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dd%H%M%StUTC")
 

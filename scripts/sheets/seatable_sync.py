@@ -128,9 +128,11 @@ def status_spelling(st, needs_word=NEEDS_EXT_DEFAULT):
     return low if low in STATUSES else st
 TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "Mi1s_L", "LMCs",  # LMCs: 2026-11-07, proofreaders work there; Mi1s_L = Mi1s renamed 2026-11-25 (left optic lobe), tab retired 2026-12-24 (list in data/mi1s_left_lobe.tsv; the name stays for old backups)
         "T4T5s",  # 2026-11-12, scripts/sheets/t4t5_tab.py
-        "SynCutouts",  # 2026-12-01 scripts/sheets/cutouts_tab.py (David named the tab); only trimmed / dates fixed here
+        "T2T3s",  # 2026-12-25, scripts/sheets/t2t3_tab.py (David 2026-12-24: "add the T2T3 tab", "Let's make it T2T3s")
+        "SynBox", "SynCutouts",  # 2026-12-01 scripts/sheets/cutouts_tab.py; only trimmed / dates fixed here. David renamed SynCutouts to SynBox (seen in the 2026-12-25 backup); the old name stays for old backups
         PEOPLE.USERS_TAB)  # 2026-12-05: who each set of initials is (faab.partners.people), rewritten from the roster
-CUTOUTS_TAB = "SynCutouts"
+CUTOUTS_TABS = ("SynBox", "SynCutouts")
+CUTOUTS_TAB = CUTOUTS_TABS[0]
 EDGE_WS = re.compile(r"^[\s ]+|[\s ]+$")
 
 
@@ -147,15 +149,15 @@ def tidy_text(wb, B):
             for c in row:
                 if isinstance(c.value, str) and EDGE_WS.search(c.value):
                     # written directly: B.put compares cell_text, which strips, so it would see no change
-                    col = (c.column_letter if tab == CUTOUTS_TAB
+                    col = (c.column_letter if tab in CUTOUTS_TABS
                            else s(ws.cell(B.header_row(tab, c.row), c.column).value) or c.column_letter)
                     B.log.append(dict(tab=tab, row=c.row, column=col, old=c.value, new=EDGE_WS.sub("", c.value),
                                       why="trimmed whitespace"))
                     c.value = EDGE_WS.sub("", c.value) or None
                     B.touched.add(tab)
                     n_trim += 1
-    if CUTOUTS_TAB in wb.sheetnames:
-        ws = wb[CUTOUTS_TAB]
+    for cut in [t for t in CUTOUTS_TABS if t in wb.sheetnames]:
+        ws = wb[cut]
         hdr = next((r for r in range(1, min(ws.max_row, 10) + 1)
                     if "priority" in [s(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]), None)
         dcols = [c for c in range(1, ws.max_column + 1) if hdr and "date" in s(ws.cell(hdr, c).value).lower()]
@@ -165,9 +167,9 @@ def tidy_text(wb, B):
                 d = x.value if isinstance(x.value, datetime.datetime) else T.as_date(s(x.value)) if x.value else None
                 if d is not None and (x.value != d or x.number_format != T.DATE_FMT):
                     x.value, x.number_format = d, T.DATE_FMT
-                    B.log.append(dict(tab=CUTOUTS_TAB, row=r, column=s(ws.cell(hdr, c).value), old="", new=f"{d:%y-%m-%d}",
+                    B.log.append(dict(tab=cut, row=r, column=s(ws.cell(hdr, c).value), old="", new=f"{d:%y-%m-%d}",
                                       why="date shown as yy-mm-dd"))
-                    B.touched.add(CUTOUTS_TAB)
+                    B.touched.add(cut)
                     n_dates += 1
     return n_trim, n_dates
 
@@ -359,7 +361,7 @@ def clear_fill(wb, B, colors):
     want = {r[0] for r in rules}
     n_rows = 0
     for tab in TABS:
-        if tab == CUTOUTS_TAB or tab not in wb.sheetnames:
+        if tab in CUTOUTS_TABS or tab not in wb.sheetnames:
             continue
         ws = wb[tab]
         for row in ws.iter_rows():

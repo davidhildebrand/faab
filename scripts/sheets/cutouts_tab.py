@@ -17,7 +17,7 @@ from openpyxl.utils import get_column_letter
 from faab.config import fig
 from faab.partners.sheet import utc_stamp
 
-TAB = "SynCutouts"  # David renamed the imported 'Cutouts' tab (2026-12-01); the sheet update trims / fixes dates there
+TAB = "SynBox"  # David renamed the imported 'Cutouts' tab to SynCutouts (2026-12-01), then to SynBox (seen in the 2026-12-25 backup); the sheet update trims / fixes dates there
 GREEN = "FFD9EAD3"  # Google Sheets 'light green 3'
 SIDE = {"R": "right", "L": "left"}
 NEUROPIL = {"ME": "medulla", "LA": "lamina", "LO": "lobula", "LOP": "lobula plate"}
