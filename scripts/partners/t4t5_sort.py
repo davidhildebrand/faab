@@ -176,6 +176,9 @@ def pr_tab(wb):
             g = m.group(1)
             line_of[g] = r
             continue
+        if a0.startswith(">>>"):  # a section line ends the group above it (the R7 candidates subtable has no group)
+            g = ""
+            continue
         if "xyz" in v and ("root_id_curr" in v or "root_id_orig" in v):
             cols = {n: i for i, n in enumerate(v) if n}
             continue

@@ -31,6 +31,11 @@ from faab.config import fig
 
 TAB = "PRs"
 LEADS = "NOT PROOFREADING"  # the line that started the leads section (removed from the sheet 2026-11-20)
+# the subtable below the groups (David 2026-12-24): R7-like cells that are in no group yet, one header, one row per
+# cell, sorted by distance from the PR group 1 home column. Its rows are not group members: no member order, and a
+# cell that joins a group leaves the subtable (dedupe). The line must not contain ' L side' or start with
+# '>>> additional R side' (home_column_sort.pr_groups and seatable_sync.add_left find those two sections by them).
+CANDIDATES = ">>> additional R7 candidates"
 TARGET_GROUPS = 8  # without that line: groups 1-8 are the targets
 PAIR_RANK = {"R1/R6": 0, "R2/R5": 1, "R3/R4": 2, "R1/R6 or R3/R4": 3}
 ASIDE = ("OFF-BUNDLE", "SECOND BUNDLE")  # rows with these notes are not members of the bundle
@@ -78,12 +83,17 @@ def text(ws, r, c):
     return "" if v is None else str(v).strip()
 
 
-def blocks(ws):
+def blocks(ws, candidates=False):
+    """the groups' blocks; with candidates=True also the R7 candidates subtable (group None, section 'candidates'),
+    which only the checks that apply to every row ask for (dates, bold titles, ids, xyz, one cell one place)"""
     res, group, title, section, cur = [], None, None, "targets", None
     for r in range(1, ws.max_row + 1):
         a = text(ws, r, 1)
         if a.startswith(LEADS):
             section = "leads"
+        if a.startswith(">>>"):  # a section line ends the group above it; a header below it without a 'group N' line
+            group, title, cur = None, (r if a.startswith(CANDIDATES) else None), None  # is a subtable (group None)
+            continue
         m = re.match(r"^group (\d+)$", a)
         if m:
             group, title, cur = int(m.group(1)), r, None
@@ -99,7 +109,19 @@ def blocks(ws):
     if section == "targets":  # no LEADS line (removed 2026-11-20): the historical split by group number
         for b in res:
             b.section = "targets" if b.group is not None and b.group <= TARGET_GROUPS else "leads"
-    return res
+    for b in res:
+        if b.group is None:
+            b.section = "candidates"
+    return res if candidates else [b for b in res if b.group is not None]
+
+
+def name_of(group):
+    """how a block is named in messages: 'group N', or the candidates subtable (group None)"""
+    return "the R7 candidates subtable" if group is None else f"group {group}"
+
+
+def _key(group):
+    return (group is None, group or 0)
 
 
 def get(ws, b, r, name):
@@ -173,6 +195,8 @@ def order_blocks(ws):
     returns (blocks changed, rows moved)"""
     nb = nr = 0
     for b in blocks(ws):
+        if b.group is None:  # the candidates subtable keeps its order (distance from the home column)
+            continue
         new = ordered_rows(ws, b)
         if new == b.rows:
             continue
@@ -184,7 +208,7 @@ def order_blocks(ws):
 
 
 def title_rows(ws):
-    return [r for b in blocks(ws) for r in (b.title_row, b.header_row) if r]
+    return [r for b in blocks(ws, candidates=True) for r in (b.title_row, b.header_row) if r]
 
 
 def bold_titles(ws):
@@ -245,7 +269,7 @@ def convert_text_dates(ws):
     format across all sheets"); cell style otherwise kept; returns (cells converted, [cells holding text that is not a
     date, left alone])"""
     n, left = 0, []
-    for b in blocks(ws):
+    for b in blocks(ws, candidates=True):
         for c in date_cols(b):
             for r in b.rows:
                 x = ws.cell(r, c)
@@ -288,7 +312,8 @@ def fill_type(ws):
         link, pt = b.cols.get("link"), b.cols.get("pair_type")
         if not link or not pt or pt - link != 2 or text(ws, b.header_row, link + 1) not in ("", TYPE_COL):
             if b.cols.get(TYPE_COL) is None:
-                skipped.append(b.group)
+                if b.group is not None:  # the candidates subtable has no pairing columns
+                    skipped.append(b.group)
                 continue
         c = b.cols.get(TYPE_COL) or link + 1
         h = ws.cell(b.header_row, c)
@@ -314,7 +339,7 @@ def cell_of(ws, b, r):
 def shared_cells(ws):
     """{cell: [(block, row), ...]} for every cell on member rows of more than one group"""
     where = {}
-    for b in blocks(ws):
+    for b in blocks(ws, candidates=True):
         for r in b.rows:
             where.setdefault(cell_of(ws, b, r), []).append((b, r))
     return {c: v for c, v in where.items() if len({b.group for b, _ in v}) > 1}
@@ -337,9 +362,21 @@ def dedupe_plan(ws):
          group 78 was worked on through ANOTHER cell's row while its own row there was still a candidate);
       2. a row noted 'SECOND BUNDLE; moved to group X' goes when the cell is in group X;
       3. a row in group A goes when the cell's row in group B is noted 'split from group A'.
+    First of all (2026-12-24): a row of the R7 candidates subtable goes when the cell is on a member row of a group
+    (it was adopted into that group); the rules then run on the groups alone.
     Returns (drops [(block, row, cell, why)], unresolved [(cell, groups)]): a cell the rules leave in more than one
     group (usually one root holding several photoreceptors, a merge to split) stays where it is"""
     sh = shared_cells(ws)
+    adopted = []
+    for cell, places in list(sh.items()):
+        real = sorted({b.group for b, _ in places if b.group is not None})
+        if real and len(real) < len({b.group for b, _ in places}):
+            adopted += [(b, r, cell, f"the cell is now in group {', '.join(map(str, real))}") for b, r in places if b.group is None]
+            rest = [(b, r) for b, r in places if b.group is not None]
+            if len(real) > 1:
+                sh[cell] = rest
+            else:
+                del sh[cell]
     own_worked = {}
     for b in blocks(ws):
         own_worked[b.group] = own_worked.get(b.group, False) or any(
@@ -366,7 +403,7 @@ def dedupe_plan(ws):
             drops += [(b, r, cell, why[b.group]) for b, r in places if b.group not in keep]
         else:
             unresolved.append((cell, sorted(groups)))
-    return drops, unresolved
+    return adopted + drops, unresolved
 
 
 def drop_rows(ws, rows):
@@ -385,7 +422,7 @@ def dedupe(ws):
     """apply dedupe_plan(); returns ([(group, cell, why)] dropped, unresolved)"""
     drops, unresolved = dedupe_plan(ws)
     drop_rows(ws, [r for _, r, _, _ in drops])
-    return [(b.group, cell, why) for b, _, cell, why in drops], unresolved
+    return [(b.group if b.group is not None else "R7 candidates", cell, why) for b, _, cell, why in drops], unresolved
 
 
 def tidy(ws, tags=("regroup",)):
@@ -407,7 +444,7 @@ def lint(ws, tags=("regroup",)):
     """{issue: [where, ...]} for every convention the tab breaks (empty dict = all good)"""
     out = {}
     add = lambda k, v: out.setdefault(k, []).append(v)
-    for b in blocks(ws):
+    for b in blocks(ws, candidates=True):
         for c in date_cols(b):
             for r in b.rows:
                 v = ws.cell(r, c).value
@@ -419,24 +456,28 @@ def lint(ws, tags=("regroup",)):
         if any(ws.cell(r, c).value not in (None, "") and not ws.cell(r, c).font.b for c in range(1, ws.max_column + 1)):
             add("group line / header not bold", f"row {r}")
     for c, places in shared_cells(ws).items():
-        add("photoreceptor in several groups", f"{c} (groups {', '.join(map(str, sorted({b.group for b, _ in places})))})")
+        gs = sorted({b.group for b, _ in places}, key=_key)
+        if None in gs:
+            add("R7 candidate that is also in a group", f"{c} ({', '.join(name_of(g) for g in gs)})")
+        if len([g for g in gs if g is not None]) > 1:
+            add("photoreceptor in several groups", f"{c} (groups {', '.join(str(g) for g in gs if g is not None)})")
     pats = [tag_pattern(t) for t in tags]
-    for b in blocks(ws):
-        if ordered_rows(ws, b) != b.rows:
+    for b in blocks(ws, candidates=True):
+        if b.group is not None and ordered_rows(ws, b) != b.rows:
             add("members out of order", f"group {b.group}")
         seen = set()
         for r in b.rows:
             o = get(ws, b, r, "root_id_orig")
             if o in seen:
-                add("root_id_orig twice in a group", f"group {b.group} row {r}")
+                add("root_id_orig twice in a group", f"{name_of(b.group)} row {r}")
             seen.add(o)
             if any(p.search(get(ws, b, r, "notes")) for p in pats):
-                add(f"{'/'.join(tags)} notes", f"group {b.group} row {r}")
+                add(f"{'/'.join(tags)} notes", f"{name_of(b.group)} row {r}")
             for k in ID_COLS:
                 if k in b.cols and isinstance(ws.cell(r, b.cols[k]).value, (int, float)):
                     add("root id stored as a number", f"{ws.cell(r, b.cols[k]).coordinate}")
             if len(re.findall(r"-?\d+(?:\.\d+)?", get(ws, b, r, "xyz"))) != 3:
-                add("xyz unreadable", f"group {b.group} row {r}")
+                add("xyz unreadable", f"{name_of(b.group)} row {r}")
     return out
 
 

@@ -345,6 +345,9 @@ def scan(wb):
             if m:  # PRs tab: the group the following rows belong to
                 grp = int(m.group(1))
                 continue
+            if ws.title == "PRs" and names and names[0].startswith(">>>"):
+                grp = None  # a section line ends the group above it: rows of the R7 candidates subtable are in no group
+                continue
             if "xyz" in names and ("root_id_curr" in names or "root_id_orig" in names):
                 cols = {n: i for i, n in enumerate(names) if n}
                 continue

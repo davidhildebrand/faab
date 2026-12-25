@@ -81,6 +81,9 @@ def main():
                     help="seatable_sync.py removes these fill colors from the tracking tabs, not SynCutouts (one-off)")
     ap.add_argument("--drop", nargs="+", default=[], metavar="TAB:ROOT",
                     help="seatable_sync.py removes the rows of TAB on that root (root_id_orig or root_id_curr; one-off)")
+    ap.add_argument("--r7-candidates", metavar="ROWS.tsv",
+                    help="seatable_sync.py adds the '>>> additional R7 candidates' subtable at the end of the PRs tab (one-off)")
+    ap.add_argument("--r7-link", default="", help="with --r7-candidates: the link on the subtable's title line")
     ap.add_argument("--renumber-also", nargs="+", default=[], metavar="N",
                     help="with --renumber-prs: these worked-on groups too, unless a SeaTable note names their number")
     ap.add_argument("--hold-status", action=argparse.BooleanOptionalAction, default=True,
@@ -146,6 +149,8 @@ def main():
         args += ["--clear-fill", *a.clear_fill]
     if a.drop:
         args += ["--drop", *a.drop]
+    if a.r7_candidates:
+        args += ["--r7-candidates", os.path.abspath(a.r7_candidates), "--r7-link", a.r7_link]  # the sync marks PRs as changed
     args.append("--hold-status" if a.hold_status else "--no-hold-status")
     run("seatable_sync", args, stamp)
 

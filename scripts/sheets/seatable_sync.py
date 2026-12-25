@@ -413,6 +413,10 @@ def main():
     ap.add_argument("--edits")
     ap.add_argument("--left-rows")
     ap.add_argument("--left-link", default="")
+    ap.add_argument("--r7-candidates", metavar="ROWS.tsv",
+                    help="add the '>>> additional R7 candidates' subtable at the end of the PRs tab (one-off; rows in "
+                         "the TSV's order: root_id_orig, class, root_id_curr, xyz, status, notes, dist, match)")
+    ap.add_argument("--r7-link", default="")
     ap.add_argument("--reconcile", action="store_true")
     ap.add_argument("--sizes")
     ap.add_argument("--no-stale-notes", action="store_true", help="skip faab.partners.stale_notes (no nucleus lookup)")
@@ -746,6 +750,8 @@ def main():
     # --- left-eye PRs section
     if a.left_rows:
         add_left(wb, B, pd.read_csv(a.left_rows, sep="\t", dtype=str).fillna(""), a.left_link)
+    if a.r7_candidates:
+        add_r7_candidates(wb, B, pd.read_csv(a.r7_candidates, sep="\t", dtype=str).fillna(""), a.r7_link)
     ws = wb["PRs"]
     tid = T.tidy(ws)
     print(f"PRs tidy: {tid}; {T.lint_line(ws)}")
@@ -861,6 +867,66 @@ def add_left(wb, B, L, link):
     B.log.append(dict(tab="PRs", row=last + 2, column="", old="", new=f"{len(L)} rows in {L.group.nunique()} groups",
                       why="L side section added"))
     B.touched.add("PRs")
+
+
+R7_EXTRA = ("distance_columns", "R7_match")  # the subtable's two own columns, right of 'link'
+
+
+def add_r7_candidates(wb, B, C, link):
+    """append the '>>> additional R7 candidates' subtable below the last row of the PRs tab (David 2026-12-24: "a
+    separate 'Additional R7 candidates' subtable to the PRs sheet under the other groups, sorted by proximity to the
+    home column"): one title line, one header (the groups' columns up to 'link', then R7_EXTRA), one row per cell in
+    the order of C (nearest first). The rows are in no group (faab.pr.prs_tab.CANDIDATES); a cell that joins a group
+    leaves the subtable at the next tidy. Cells already on the tab are skipped. Styled like the R side's rows."""
+    ws = wb["PRs"]
+    a_col = [s(ws.cell(r, 1).value) for r in range(1, ws.max_row + 1)]
+    if any(t.startswith(T.CANDIDATES) for t in a_col):
+        print("PRs: the R7 candidates subtable is already there; nothing added")
+        return
+    r_title = next(i + 1 for i, t in enumerate(a_col) if t.startswith(">>> additional R side"))
+    r_group = next(i + 1 for i, t in enumerate(a_col) if i + 1 > r_title and re.fullmatch(r"group \d+", t))
+    r_head = r_group + 1
+    hdr = {s(ws.cell(r_head, c).value): c for c in range(1, ws.max_column + 1) if s(ws.cell(r_head, c).value)}
+    r_data = next(r for r in range(r_head + 1, ws.max_row + 1) if s(ws.cell(r, hdr["status"]).value) == "candidate")
+    width = ws.max_column
+    last = max(r for r in range(1, ws.max_row + 1) if any(s(ws.cell(r, c).value) for c in range(1, width + 1)))
+    names = [n for n, c in sorted(hdr.items(), key=lambda kv: kv[1]) if c <= hdr["link"]]
+    cols = {n: hdr[n] for n in names}
+    cols.update({n: hdr["link"] + 1 + k for k, n in enumerate(R7_EXTRA)})
+    have = {s(ws.cell(r, c).value) for r in range(1, last + 1) for c in (hdr["root_id_orig"], hdr["root_id_curr"])}
+    C = C[~C.root_id_orig.isin(have) & ~C.root_id_curr.isin(have)]
+
+    def copy_row(src, dst):
+        for c in range(1, width + 1):
+            ws.cell(dst, c)._style = copy.copy(ws.cell(src, c)._style)
+        ws.row_dimensions[dst].height = ws.row_dimensions[src].height
+
+    r = last + 2
+    copy_row(r_title, r)
+    ws.cell(r, 1, f"{T.CANDIDATES}, R side: {len(C)} cells with R7-like synapses that are in no group yet, nearest to PR "
+                  "group 1 first (found by synapse position, not yet checked by eye)")
+    if link:
+        ws.cell(r, 4, "nglink")
+        ws.cell(r, 5, link).hyperlink = link
+    r += 1
+    copy_row(r_head, r)
+    for name, c in cols.items():
+        ws.cell(r, c, name)
+    r += 1
+    for x in C.to_dict("records"):
+        copy_row(r_data, r)
+        if not x.get("notes") and x.get("tracked_in"):  # the cell is on another tab under another label
+            x["notes"] = f"also on the {x['tracked_in']} tab"
+        for name in ("root_id_orig", "class", "root_id_curr", "xyz", "status", "notes"):
+            if name in cols:
+                ws.cell(r, cols[name], x.get(name) or None)
+        d = x.get("dist", "")
+        ws.cell(r, cols["distance_columns"], round(float(d), 1) if str(d) not in ("", "nan") else None)
+        ws.cell(r, cols["R7_match"], x.get("match") or None)
+        r += 1
+    B.log.append(dict(tab="PRs", row=last + 2, column="", old="", new=f"{len(C)} rows", why="R7 candidates subtable added"))
+    B.touched.add("PRs")
+    print(f"PRs: R7 candidates subtable added below row {last}: {len(C)} rows")
 
 
 if __name__ == "__main__":
