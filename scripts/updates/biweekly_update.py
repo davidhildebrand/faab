@@ -31,11 +31,15 @@ CAVE users by the roster's initials.
         machine-paced run: >= TWIG_RUN merges by one person, each within TWIG_GAP s of the one before). CAVE
         read-only: creation times of the tracked roots (2,000 per call), then the change log of every root made in
         the window (10 roots per call, 5 s apart, kept in figures/updates/biweekly_ops.parquet). Adds 'edits' to the
-        metrics file.
-  links SCENES.json
-        one Spelunker link per scene, framed on its cells for screenshots (at most MAX_CELLS cells, a seeded random
-        sample beyond that; axis lines off, no side panel). CAVE read-only: one is_latest_roots call,
-        get_latest_roots for stale ids (15 s apart), one state upload per scene. -> <stamp>_biweekly_links.json
+        metrics file, with 'ranking': everyone on the roster by edits made by hand (edits, merges, splits, cells).
+  links SCENES.json [--scale N] [--side-scale N] [--only SCENE ... [--keep LINKS.json]]
+        one Spelunker link per scene, framed for screenshots (at most MAX_CELLS cells, a seeded random sample beyond
+        that; axis lines off, no side panel). Scenes with view 'side' (the pathways, and the new cells one kind per
+        picture) are seen from the side of the optic lobe: view direction orthogonal to the neuropils' long axis,
+        lamina on top (side_view). CAVE read-only: one is_latest_roots call, get_latest_roots for stale ids (15 s
+        apart), one state upload per scene. -> <stamp>_biweekly_links.json
+  crop SHOTS.json LINKS.json OUT_DIR
+        the screenshots (SHOTS.json: scene -> file) cut to the 3D view at the slides' picture shapes -> OUT_DIR/<scene>.jpg
   deck METRICS.json LINKS.json IMAGES.json OUT_DIR
         the files of a Slides deck (project/deck.json, deck.css, slides/*.html) from the numbers, the links and the
         uploaded pictures' addresses (IMAGES.json: scene -> address)
@@ -49,6 +53,7 @@ import json
 import os
 import re
 import time
+import zlib
 
 import numpy as np
 import openpyxl
@@ -73,6 +78,48 @@ COLOR = {"Mi-like": OKABE["blue"], "Tm-like": OKABE["orange"], "lamina cells": O
          "photoreceptors": OKABE["yellow"], "other typed": OKABE["green"], "unknown": OKABE["grey"], "not yet tracked": OKABE["grey"],
          "T4": OKABE["vermilion"], "T5": OKABE["purple"], "medulla cells": OKABE["green"]}
 VOXNM = np.array([16.0, 16.0, 45.0])
+SLUG = {"Mi-like": "mi", "Tm-like": "tm", "lamina cells": "lamina", "T4 / T5": "t4t5", "photoreceptors": "pr", "other typed": "other",
+        "unknown": "untyped", "not yet tracked": "unlisted"}
+NICE = {"unknown": "not yet typed", "other typed": "other typed cells", "T4 / T5": "T4 or T5 cells"}
+SIDE_SCALE = 17000       # projection scale of the side view: the lamina to the lobula plate, with room for the photoreceptor axons
+SIDE_DROP = 25000.0      # nm: how far below the neuropils' middle the side view is centered
+SHOT, TILE = (880, 600), (296, 266)  # picture shapes on the slides (px): one picture beside a table; one small picture per kind
+
+
+def side_view(side="R"):
+    """(quaternion [x, y, z, w], center in voxels, (width, height) of the neuropils in um) of a view from the side of
+    one optic lobe (David 2026-12-25: "a better view that is orthogonal to the long axes of the neuropils").
+
+    The lamina, medulla, lobula and lobula plate are all long along one shared direction (within ~12 degrees), and the
+    anterior view looks almost down it (32 degrees off), which stacks the columns on top of each other. Here the view
+    direction is orthogonal to that long axis and to the lamina -> lobula direction: the picture has the long axis
+    across and the pathway running down, lamina on top. From the neuropil meshes (faab.ol_meshes; HTTP once, no CAVE).
+    In neuroglancer the quaternion turns the screen's right / down / into-the-screen into data directions (in nm)."""
+    from faab import ol_meshes
+    V = {n: ol_meshes.mesh(f"{n}_{side}")[0] for n in ("LA", "ME", "LO", "LOP")}
+    S = np.zeros((3, 3))
+    for v in V.values():
+        w, U = np.linalg.eigh(np.cov((v - v.mean(0)).T))
+        S += w[-1] * np.outer(U[:, -1], U[:, -1])
+    long_ = np.linalg.eigh(S)[1][:, -1]
+    path = (V["LO"].mean(0) + V["LOP"].mean(0)) / 2 - V["LA"].mean(0)
+    down = path - (path @ long_) * long_
+    down /= np.linalg.norm(down)
+    right = long_
+    if np.cross(right, down)[0] * (1 if side == "R" else -1) < 0:  # look from outside the lobe toward the midline
+        right = -right
+    R = np.array([right, down, np.cross(right, down)]).T
+    qw = np.sqrt(max(0.0, 1 + np.trace(R))) / 2
+    if qw > 1e-6:
+        q = [(R[2, 1] - R[1, 2]) / (4 * qw), (R[0, 2] - R[2, 0]) / (4 * qw), (R[1, 0] - R[0, 1]) / (4 * qw), qw]
+    else:  # a half turn: the axis is the eigenvector of R with eigenvalue 1
+        ax = np.linalg.eigh((R + R.T) / 2)[1][:, -1]
+        q = [ax[0], ax[1], ax[2], 0.0]
+    allv = np.vstack(list(V.values()))
+    a, b = allv @ right, allv @ down
+    # the middle of the neuropils, moved SIDE_DROP down the picture: the T4 / T5 cell bodies lie below the lobula plate
+    mid = right * (a.min() + a.max()) / 2 + down * ((b.min() + b.max()) / 2 + SIDE_DROP) + np.cross(right, down) * np.median(allv @ np.cross(right, down))
+    return [round(float(x), 5) for x in q], (mid / VOXNM).round(0).tolist(), (float(np.ptp(a)) / 1000, float(np.ptp(b)) / 1000)
 
 
 def ids_in(text):
@@ -288,7 +335,7 @@ def cmd_metrics(a):
         scenes[f"inputs_{k}"] = dict(title=f"Proofread cells presynaptic to the {k} cells", layers=[lay(f"{k} cells", T[k], COLOR[k])] + [
             lay(n, [c for c in pre if is_done(c) and g[c] == n], COLOR[n]) for n in GROUPS if n not in ("T4 / T5", "not yet tracked")
             and any(is_done(c) and g[c] == n for c in pre)])
-        scenes[f"pathway_{name}"] = dict(title=f"{name} pathway so far", layers=[
+        scenes[f"pathway_{name}"] = dict(title=f"{name} pathway so far", view="side", layers=[
             lay("photoreceptors", prs, COLOR["photoreceptors"]), lay("lamina cells", lam, COLOR["lamina cells"]),
             lay("medulla cells", med, COLOR["medulla cells"]), lay(f"{k} cells", T[k], COLOR[k])])
     # ---- scenes: what is new, and the T4 / T5 we have
@@ -297,6 +344,10 @@ def cmd_metrics(a):
         newc[grp(c)].append(c)
     scenes["new_done"] = dict(title="Cells proofread in these two weeks", layers=[dict(name=k, color=COLOR[k], ids=newc[k]) for k in GROUPS if newc[k]])
     scenes["t4t5_done"] = dict(title="Proofread T4 and T5 cells", layers=[dict(name=k, color=COLOR[k], ids=sorted(T[k])) for k in ("T4", "T5")])
+    for k in GROUPS:  # the new cells again, one picture per kind (David 2026-12-25: "separate images showing the different categories")
+        if newc[k]:
+            scenes[f"new_{SLUG[k]}"] = dict(title=f"Proofread in these two weeks: {NICE.get(k, k)}", view="side", kind=k,
+                                            layers=[dict(name=k, color=COLOR[k], ids=newc[k])])
     M["new_done_groups"] = {k: len(v) for k, v in newc.items() if v}
     # where each cell is, for framing the pictures (voxels; sheet xyz, else SeaTable's point)
     xyz = {}
@@ -410,10 +461,18 @@ def cmd_edits(a):
     per = W.groupby("user_id").agg(manual=("twig", lambda x: int((~x).sum())), manual_merges=("is_merge", "sum"), twig=("twig", "sum"), cells=("root", "nunique"))
     per["manual_merges"] = [int(((W.user_id == u) & W.is_merge & ~W.twig).sum()) for u in per.index]
     per["who"] = [ini.get(u, "") for u in per.index]
+    per["manual_cells"] = W[~W.twig].groupby("user_id").root.nunique().reindex(per.index).fillna(0).astype(int)
     team = per[per.who != ""].sort_values("manual", ascending=False)
+    rest = per[(per.who == "") & (per.manual > 0)]
     M["edits"] = dict(cells_edited=len(edited), edits=int(len(W)), manual=int((~W.twig).sum()), twig_capture=int(W.twig.sum()),
                       people=int((per.manual > 0).sum()), people_on_roster=int(len(team)),
                       top=[(r.who, int(r.manual)) for r in team.head(5).itertuples()],
+                      # everyone on the roster by edits made by hand (David 2026-12-25: "a table at the end for user
+                      # ranking with # edit events trying to exclude twig capture cases"): [initials, edits, merges,
+                      # splits, cells edited by hand, twig capture merges left out]
+                      ranking=[(r.who, int(r.manual), int(r.manual_merges), int(r.manual - r.manual_merges), int(r.manual_cells), int(r.twig))
+                               for r in team.itertuples() if r.manual > 0 or r.twig > 0],
+                      others=dict(people=int(len(rest)), manual=int(rest.manual.sum())),
                       twig_top=[(r.who, int(r.twig)) for r in team.sort_values("twig", ascending=False).head(3).itertuples() if r.twig > 0])
     json.dump(M, open(a.metrics, "w"), indent=1)
     print(f"edits in the window on tracked cells: {len(W)}; manual {M['edits']['manual']}, twig capture {M['edits']['twig_capture']}; people who "
@@ -424,6 +483,16 @@ def cmd_links(a):
     from faab import nglink
     from faab.clients.cave import client as cave_client
     scenes = json.load(open(a.scenes))
+    cs = [v["center"] for v in scenes.values() if v.get("center")]
+    common = np.median(np.array(cs), axis=0).round(0).tolist() if cs else None
+    path = a.scenes.replace("_scenes.json", "_links.json")
+    out = {}
+    if a.only:  # some scenes only: the others keep the links (and pictures) they have
+        out = json.load(open(a.keep or path))
+        scenes = {k: v for k, v in scenes.items() if k in a.only}
+        if set(a.only) - set(scenes):
+            raise SystemExit(f"--only: no such scene {sorted(set(a.only) - set(scenes))}")
+    side = side_view() if any(v.get("view") == "side" for v in scenes.values()) else None
     c = cave_client()
     ids = sorted({i for v in scenes.values() for l in v["layers"] for i in l["ids"]})
     ok = dict(zip(ids, np.asarray(c.chunkedgraph.is_latest_roots([int(i) for i in ids])).astype(bool)))
@@ -436,11 +505,8 @@ def cmd_links(a):
             now[i] = [str(int(x)) for x in np.atleast_1d(c.chunkedgraph.get_latest_roots(int(i)))]
         except ValueError:
             now[i] = []
-    rng = np.random.default_rng(20261225)
-    out = {}
-    cs = [v["center"] for v in scenes.values() if v.get("center")]
-    common = np.median(np.array(cs), axis=0).round(0).tolist() if cs else None
     for name, v in scenes.items():
+        rng = np.random.default_rng(zlib.crc32(name.encode()))  # a scene's sample does not depend on the other scenes
         total = sum(len(l["ids"]) for l in v["layers"])
         share = min(1.0, MAX_CELLS / max(total, 1))
         layers = []
@@ -456,6 +522,8 @@ def cmd_links(a):
             # far its arbor reaches, so this can cut wide cells)
             spec["position"] = common if a.scale else v["center"]
             spec["scale"] = a.scale or max(4000, round(68 * v.get("extent_um", 80)))
+        if v.get("view") == "side":  # from the side of the optic lobe, framed on its neuropils (the same for every such scene)
+            spec["view"], spec["position"], spec["scale"] = side[0], side[1], a.side_scale or SIDE_SCALE
         state = nglink.clean_state(nglink.build(spec))
         state["showAxisLines"] = False
         state["selectedLayer"] = {"visible": False}
@@ -465,12 +533,31 @@ def cmd_links(a):
                     L_["objectAlpha"] = 0.2
         time.sleep(3)
         url = c.state.build_neuroglancer_url(c.state.upload_state_json(state), ngl_url="https://spelunker.cave-explorer.org")
-        out[name] = dict(title=v["title"], url=url, shown=sum(len(l["ids"]) for l in layers), total=total,
-                         layers=[dict(name=l["name"], color=l["color"], n=len(l["ids"])) for l in layers])
+        out[name] = dict(title=v["title"], url=url, shown=sum(len(l["ids"]) for l in layers), total=total, view=v.get("view", "anterior"),
+                         layers=[dict(name=l["name"], color=l["color"], n=len(l["ids"])) for l in layers], **({"kind": v["kind"]} if v.get("kind") else {}))
         print(f"  {name}: {out[name]['shown']} of {total} cells, scale {spec.get('scale')}  {url}", flush=True)
-    path = a.scenes.replace("_scenes.json", "_links.json")
     json.dump(out, open(path, "w"), indent=1)
     print("written", path)
+
+
+def cmd_crop(a):
+    """the screenshots of the Spelunker window -> the 3D view only (no layer bar), at the deck's picture shapes"""
+    from PIL import Image
+    shots, L = json.load(open(a.shots)), json.load(open(a.links))
+    os.makedirs(a.out, exist_ok=True)
+    for name, f in shots.items():
+        sw, sh = TILE if L.get(name, {}).get("kind") else SHOT
+        im = Image.open(f).convert("RGB")
+        w, h = im.size
+        top = round(h * 100 / 728)  # below the layer bar (up to three rows of layer tabs in a 728 px high window)
+        cw = min(w, round((h - top) * sw / sh))
+        x0 = (w - cw) // 2
+        out = im.crop((x0, top, x0 + cw, h))
+        clean = Image.new("RGB", out.size)  # a fresh image: no metadata goes along
+        clean.paste(out)
+        p = os.path.join(a.out, f"{name}.jpg")
+        clean.save(p, "JPEG", quality=92)
+        print(f"  {name}: {im.size} -> {out.size}, {os.path.getsize(p) // 1024} KB")
 
 
 # ---------------------------------------------------------------- the deck
@@ -507,8 +594,17 @@ table { width: 720px; font-size: 28px; margin: 0 0 24px 0; }
 .stage .top { display: flex; gap: 16px; align-items: center; margin: 0 0 6px 0; }
 .stage .big { font-family: 'Space Grotesk', sans-serif; font-size: 64px; line-height: 1; font-weight: 600; color: #0072B2; margin: 0; }
 .arrow { font-size: 48px; line-height: 1; width: 40px; margin: 0; align-self: center; text-align: center; color: #5A6070; }
+.side { width: 344px; }
+.side .card { padding: 20px 24px; margin: 0 0 20px 0; }
+.side .card .big { font-size: 72px; margin: 0 0 8px 0; }
+.tiles { width: 1256px; }
+.tilerow { display: flex; gap: 24px; margin: 0 0 24px 0; }
+.tile { width: 296px; }
+.tileshot { display: block; width: 296px; height: 266px; object-fit: cover; background: #0B0D12; border-radius: 10px; }
+.cap { font-size: 24px; line-height: 1.25; margin: 8px 0 0 0; }
+.half { width: 800px; }
+.half table { width: 800px; font-size: 26px; margin: 0 0 20px 0; }
 """
-NICE = {"unknown": "not yet typed", "other typed": "other typed cells", "T4 / T5": "T4 or T5 cells"}
 
 
 def esc(t):
@@ -541,13 +637,32 @@ def cmd_deck(a):
                   f'<p class="small">FAAB optic lobe team. Numbers from the OL targets sheet of {d1:%B} {d1.day}.</p>\n</section>')
     grp = M.get("new_done_groups", {})
     new_txt = ", ".join(f'{dot(COLOR.get(k, "#999999"))}{n} {esc(NICE.get(k, k))}' for k, n in sorted(grp.items(), key=lambda kv: -kv[1]) if n)
-    S["done"] = (f'<section id="done">\n<h2>Since two weeks ago</h2>\n<div class="cols">\n<div class="left">\n<div class="nums">\n'
-                 f'<div class="card"><p class="big">{M["done_new"]}</p><p class="what">cells newly proofread to adequate or better</p></div>\n'
-                 f'<div class="card"><p class="big">{M["done_now"]:,}</p><p class="what">proofread cells on the sheet in all</p></div>\n</div>\n'
-                 f'<p>New: {new_txt}.</p>\n'
-                 + (f'<p>{M["twigs_now"]} cells have also been through twig capture.</p>\n' if M.get("twigs_now") else "")
-                 + f'<p class="small">{M["in_progress_now"]} cells are in progress, and {M["to_review_now"]} wait for review.</p>\n</div>\n'
-                 f'<div class="right">{shot(IMG, L, "new_done")}</div>\n</div>\n</section>')
+    # one small picture per kind of new cell, in pathway order (when the links file has those scenes)
+    tiles = []
+    for k in ("photoreceptors", "lamina cells", "Mi-like", "Tm-like", "T4 / T5", "other typed", "unknown", "not yet tracked"):
+        key = f"new_{SLUG[k]}"
+        if key in L and grp.get(k):
+            alt = f'New cells, {NICE.get(k, k)}: {grp[k]} in 3D, the right optic lobe seen from the side'
+            img = f'<img class="tileshot" src="{esc(IMG[key])}" alt="{esc(alt)}">' if IMG.get(key) else '<div class="tileshot"></div>'
+            tiles.append(f'<div class="tile">{img}<p class="cap">{dot(COLOR[k])}<a href="{esc(L[key]["url"])}">{grp[k]} {esc(NICE.get(k, k))}</a></p></div>')
+    if tiles:
+        rows_ = "".join('<div class="tilerow">' + "".join(tiles[i:i + 4]) + "</div>\n" for i in range(0, len(tiles), 4))
+        more = (f'{M["twigs_now"]} cells have also been through twig capture. ' if M.get("twigs_now") else "") + \
+            f'{M["in_progress_now"]} cells are in progress, and {M["to_review_now"]} wait for review.'
+        S["done"] = (f'<section id="done">\n<h2>Since two weeks ago</h2>\n<div class="cols">\n<div class="side">\n'
+                     f'<div class="card"><p class="big">{M["done_new"]}</p><p class="what">cells newly proofread to adequate or better</p></div>\n'
+                     f'<div class="card"><p class="big">{M["done_now"]:,}</p><p class="what">proofread cells on the sheet in all</p></div>\n'
+                     f'<p class="small">{more}</p>\n'
+                     f'<p class="link"><a href="{esc(L["new_done"]["url"])}">Open the new cells together</a></p>\n</div>\n'
+                     f'<div class="tiles">\n{rows_}</div>\n</div>\n</section>')
+    else:  # a links file without the per-kind scenes: one picture of all new cells
+        S["done"] = (f'<section id="done">\n<h2>Since two weeks ago</h2>\n<div class="cols">\n<div class="left">\n<div class="nums">\n'
+                     f'<div class="card"><p class="big">{M["done_new"]}</p><p class="what">cells newly proofread to adequate or better</p></div>\n'
+                     f'<div class="card"><p class="big">{M["done_now"]:,}</p><p class="what">proofread cells on the sheet in all</p></div>\n</div>\n'
+                     f'<p>New: {new_txt}.</p>\n'
+                     + (f'<p>{M["twigs_now"]} cells have also been through twig capture.</p>\n' if M.get("twigs_now") else "")
+                     + f'<p class="small">{M["in_progress_now"]} cells are in progress, and {M["to_review_now"]} wait for review.</p>\n</div>\n'
+                     f'<div class="right">{shot(IMG, L, "new_done")}</div>\n</div>\n</section>')
     cz = M["t4t5_census"]
     trs = "".join(f'<tr><td>{dot(COLOR[k])}{k}</td><td>{cz[k].get("all", 0):,}</td><td>{cz[k].get("annotated", 0) + cz[k].get("high", 0):,}</td>'
                   f'<td>{cz[k].get("done", 0)}</td><td>{cz[k].get("done_new", 0)}</td></tr>' for k in ("T4", "T5") if k in cz)
@@ -613,9 +728,11 @@ def cmd_deck(a):
         else:
             rows_ = "".join(f'<tr><td>{dot(col[n])}{esc(n)}</td><td>{v:,}</td></tr>' for n, v in p.items())
             head = "<tr><th>stage</th><th>proofread cells</th></tr>"
+        seen = (f' Picture: the right optic lobe from the side, photoreceptors on top and {k} cells at the bottom.'
+                if L["pathway_" + name].get("view") == "side" else "")
         S[f"path{name}"] = (f'<section id="path{name}">\n<h2>The {name} pathway so far</h2>\n<div class="cols">\n<div class="left">\n'
                             f'<p>Every proofread cell on a chain from photoreceptors to {k} cells, with 3 or more synapses at each step.</p>\n'
-                            f'<table>{head}{rows_}</table>\n<p class="small">New: proofread in these two weeks.</p>\n</div>\n'
+                            f'<table>{head}{rows_}</table>\n<p class="small">New: proofread in these two weeks.{seen}</p>\n</div>\n'
                             f'<div class="right">{shot(IMG, L, "pathway_" + name)}</div>\n</div>\n</section>')
     top = lambda lst: "".join(f'<tr><td>{esc(p)}</td><td>{n:,}</td></tr>' for p, n in lst[:3])  # noqa: E731
     E = M.get("edits")
@@ -626,6 +743,20 @@ def cmd_deck(a):
                    f'<table><tr><th>proofreader</th><th>cells</th></tr>{top(M["proofreaders_top"])}</table>\n</div>\n'
                    f'<div class="third">\n<h3>Cells checked</h3>\n<table><tr><th>checker</th><th>cells</th></tr>{top(M["checkers_top"])}</table>\n</div>\n{third}</div>\n'
                    f'<p class="small">{foot}</p>\n</section>')
+    # everyone's edits by hand, ranked (two tables side by side)
+    rk = (E or {}).get("ranking")
+    if rk:
+        rows_ = [f'<tr><td>{i + 1}</td><td>{esc(who)}</td><td>{n:,}</td><td>{mg:,}</td><td>{sp:,}</td><td>{cl:,}</td></tr>'
+                 for i, (who, n, mg, sp, cl, _) in enumerate(rk)]
+        ot = E.get("others", {})
+        if ot.get("manual"):
+            rows_.append(f'<tr><td></td><td>{ot["people"]} not on the roster</td><td>{ot["manual"]:,}</td><td></td><td></td><td></td></tr>')
+        half = (len(rows_) + 1) // 2
+        head = "<tr><th>rank</th><th>who</th><th>edits</th><th>merges</th><th>splits</th><th>cells</th></tr>"
+        tabs = "".join(f'<div class="half">\n<table>{head}{"".join(part)}</table>\n</div>\n' for part in (rows_[:half], rows_[half:]) if part)
+        S["edits"] = (f'<section id="edits">\n<h2>Edits by hand, by person</h2>\n<div class="cols">\n{tabs}</div>\n'
+                      f'<p class="small">Merges and splits on tracked cells in these two weeks: {E["manual"]:,} in all. Left out: {E["twig_capture"]:,} twig capture '
+                      f'merges (machine-paced runs of {TWIG_RUN} or more merges on a cell of the twig capture list). Cells: cells edited by hand.</p>\n</section>')
     os.makedirs(os.path.join(a.out, "project", "slides"), exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     index = {"v": 5, "createdOnFiles": {"v": 1, "at": now}, "lists": "css", "format": {"v": 1, "shared": ["project/deck.css"]},
@@ -658,13 +789,20 @@ def main():
     p = sub.add_parser("links")
     p.add_argument("scenes")
     p.add_argument("--scale", type=float, help="one projection scale for every scene (default: from each scene's extent)")
+    p.add_argument("--side-scale", type=float, help=f"projection scale of the side-view scenes (default {SIDE_SCALE})")
+    p.add_argument("--only", nargs="+", help="build these scenes only; the others keep their links")
+    p.add_argument("--keep", help="with --only: the links file whose other links to keep (default: this run's own)")
+    p = sub.add_parser("crop")
+    p.add_argument("shots", help="JSON: scene -> screenshot file")
+    p.add_argument("links")
+    p.add_argument("out")
     p = sub.add_parser("deck")
     p.add_argument("metrics")
     p.add_argument("links")
     p.add_argument("images")
     p.add_argument("out")
     a = ap.parse_args()
-    {"metrics": cmd_metrics, "edits": cmd_edits, "links": cmd_links, "deck": cmd_deck}[a.cmd](a)
+    {"metrics": cmd_metrics, "edits": cmd_edits, "links": cmd_links, "crop": cmd_crop, "deck": cmd_deck}[a.cmd](a)
 
 
 if __name__ == "__main__":

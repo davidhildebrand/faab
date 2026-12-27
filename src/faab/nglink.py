@@ -219,7 +219,7 @@ def build(spec):
     layers += [neuron_layer(n, seg["source"]) for n in spec.get("neurons", [])]
     layers += [annotation_layer(a) for a in spec.get("annotations", [])]
     view = spec.get("view", "anterior")
-    orient = VIEWS.get(view, view)
+    orient = VIEWS.get(view, view) if isinstance(view, str) else list(view)  # a name, or a quaternion [x, y, z, w]
     # optional "position": [x, y, z] in 16x16x45 nm voxels and "scale": projectionScale
     # (whole brain = 31785; ~6000 frames a single cell) to open the view on one cell
     layout = spec.get("layout", "3d")
