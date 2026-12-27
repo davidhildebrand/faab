@@ -15,8 +15,9 @@ optional nuclei table with current roots (NUCLEI.tsv: columns root, x_um, y_um, 
 Pool = right-side cells, not T4/T5 candidates, inputs mostly in the medulla, outputs mostly in the lobula, nothing in
 the lobula plate or lamina, staying in the optic lobe. Per cell: depth of its medulla sites (AxisFrame, 0 distal,
 1 proximal), depth of its lobula outputs (LayerFrame, T5 dendrite layer ~0.17), share of inputs from the Mi1-like
-cells (c01 + c09) and from the main T5-input cluster (c02), synapses with T4 / T5, soma side when it has a nucleus.
-Writes figures/motion/<run>/t2t3_search.tsv. Usage: python -u t2t3_search.py RUN SCAN.parquet [NUCLEI.tsv]"""
+cells (c01 + c09) and from the main T5-input cluster (c02), synapses with T4 / T5, soma side when it has a nucleus
+(nucleus nearer the lobula plate mesh = T side, nearer the lamina mesh = Tm side; corrected 2026-12-27, see main).
+Writes figures/motion/<run>/t2t3_search_v2.tsv (wider pool since 2026-12-27; 'narrow' = in the old pool). Usage: python -u t2t3_search.py RUN SCAN.parquet [NUCLEI.tsv]"""
 import os
 import sys
 
@@ -56,10 +57,14 @@ def main():
     R["out_outside"] = (R.n_out - fine_out) / R.n_out.clip(lower=1)
     R["in_outside"] = (R.n_in - fine_in) / R.n_in.clip(lower=1)
     ni, no = R.n_in.clip(lower=1), R.n_out.clip(lower=1)
-    pool = R[(R.n_in.between(120, 4000)) & (R.n_out >= 30) & ~R.t4t5_R
-             & (R.in_ME_R / ni >= 0.5) & (R.out_LO_R / no >= 0.35)
+    # 2026-12-27: a wider pool (was >= 120 inputs, >= 30 outputs, >= 50% of inputs in the medulla, >= 35% of outputs
+    # in the lobula): a cell-body-first count found 112 T-side medulla -> lobula cells the narrow pool or the arbor
+    # rule had left out. The column 'narrow' marks the cells of the old pool.
+    pool = R[(R.n_in.between(60, 4000)) & (R.out_LO_R >= 15) & ~R.t4t5_R
+             & (R.in_ME_R / ni >= 0.4) & (R.out_LO_R / no >= 0.2)
              & (R.out_LOP_R / no < 0.05) & (R.in_LOP_R / ni < 0.05) & (R.out_LA_R / no < 0.03) & (R.in_LA_R / ni < 0.03)
              & (R.out_outside < 0.2) & (R.in_outside < 0.2)].copy()
+    pool["narrow"] = (pool.n_in >= 120) & (pool.n_out >= 30) & (pool.in_ME_R / pool.n_in >= 0.5) & (pool.out_LO_R / pool.n_out.clip(lower=1) >= 0.35)
     print(f"checkpoint {tag}: right-side cells with medulla inputs and lobula outputs, no lobula plate / lamina, staying in "
           f"the optic lobe: {len(pool):,} (of {int((R.in_ME_R >= 60).sum()):,} cells with >= 60 medulla inputs)")
     new = carry(run, S)
@@ -122,8 +127,20 @@ def main():
             print(f"  soma depth along the medulla column axis, {k}: {len(v)} with a nucleus, median {v.median():.2f} "
                   f"(10-90%: {v.quantile(.1):.2f} to {v.quantile(.9):.2f}); distal side (< 0.3) {100 * (v < 0.3).mean():.0f}%, "
                   f"proximal side (> 0.7) {100 * (v > 0.7).mean():.0f}%")
-    pool["soma"] = np.where(pool.soma_depth.isna(), "no nucleus", np.where(pool.soma_depth > 0.7, "proximal side (T-like)",
-                            np.where(pool.soma_depth < 0.3, "distal side (Tm-like)", "middle")))
+    # CELL BODY SIDE, corrected 2026-12-27: the nucleus is nearer the lobula plate mesh (T cells) or the lamina mesh
+    # (Tm / Mi cells). Fly check (tmp/fly_soma_side2.py): T2 / T2a / T3 nearer the lobula plate 2,728 of 2,728; Tm /
+    # Mi nearer the lamina 88%. The depth along the medulla columns (soma_depth, kept for reference) was WRONG for
+    # cell bodies beside the medulla's edge: nuclei 3-30 um from the lamina got 0.75-1.3 = 'proximal', and 17 of 22
+    # 'T2-like' cells turned out to be Tm-side (Yerbol Kurmangaliyev, via David: "nearly all T2-like and T2a-like
+    # are actually most likely to be Tm cells").
+    pool["um_LA"], pool["um_LOP"] = np.nan, np.nan
+    if len(sys.argv) > 3:
+        from scipy.spatial import cKDTree
+        Pn = N[["x_um", "y_um", "z_um"]].to_numpy(float)
+        for k in ("LA", "LOP"):
+            N[f"um_{k}"] = cKDTree(ol_meshes.mesh(f"{k}_R")[0] / 1000.0).query(Pn)[0]
+            pool[f"um_{k}"] = N[f"um_{k}"].reindex(pool.index)
+    pool["soma"] = np.where(pool.um_LA.isna(), "no nucleus", np.where(pool.um_LOP < pool.um_LA, "proximal side (T-like)", "distal side (Tm-like)"))
     pd.set_option("display.width", 250)
     print("\npool by medulla arbor x soma side:")
     print(pd.crosstab(pool.kind, pool.soma).to_string())
@@ -141,7 +158,7 @@ def main():
     tgt = om.post_root.map(lambda r: "T4/T5 candidates" if r in t45 else kind_of.get(r, clu.get(r, "other")))
     print(f"\nMi1-like cells ({len(mi1)}): {tot:,.0f} outputs; share by target: "
           + ", ".join(f"{k} {100 * v / tot:.1f}%" for k, v in tgt.value_counts().head(12).items()))
-    out = os.path.join(d, "t2t3_search.tsv")
+    out = os.path.join(d, "t2t3_search_v2.tsv")  # t2t3_search.tsv = the 2026-12-08 run (narrow pool, old cell body side)
     pool.reset_index().to_csv(out, sep="\t", index=False)
     print(f"written {out}")
     for k in ("proximal only (T3-like)", "mostly proximal (T2a-like)"):

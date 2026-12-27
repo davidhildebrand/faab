@@ -45,9 +45,15 @@ VOXNM = np.array([16.0, 16.0, 45.0])
 SKELS = fig("t2t3_tab_skels.pkl")
 POINTS_TSV = fig("t2t3_tab_points.tsv")
 GAP = 5.0
-COLOR = {"T3-like": "#0072B2", "T2a-like": "#E69F00", "T2-like": "#CC79A7"}  # Okabe-Ito
+COLOR = {"T3-like": "#0072B2", "T2a-like": "#E69F00", "T2-like": "#CC79A7", "T-like": "#009E73", "Tm-like": "#999999"}  # Okabe-Ito
 SHAPE = {"T3-like": "medulla arbor in the proximal layers only", "T2a-like": "medulla arbor mostly in the proximal layers",
-         "T2-like": "medulla arbor in the distal and the proximal layers"}
+         "T2-like": "medulla arbor in the distal and the proximal layers", "other arbor": "medulla arbor in other layers"}
+TYPE = {"other arbor": "T-like"}  # the tab's word for a cell on the T side whose medulla arbor fits none of the three
+# 2026-12-27 rebuild (David, from Yerbol Kurmangaliyev: "nearly all T2-like and T2a-like are actually most likely to be
+# Tm cells"): the status table now carries 'call' (T / Tm / open) and 'call_why' from the cell body side (nucleus
+# nearer the lobula plate or the lamina), the cable (leaves the medulla on the distal side = Tm) and, where there is
+# neither, the wiring (tmp/t2t3_call.py). Tm cells go to a third block, 'likely Tm cells'.
+TM_BLOCK = 2
 SOMA = {"proximal side (T-like)": "T-cell side", "distal side (Tm-like)": "Tm side"}
 
 
@@ -196,7 +202,7 @@ def links(R, stamp):
     from faab import nglink
     from faab.clients.cave import client as cave_client, throttle
     client, t, out = cave_client(), 0.0, {}
-    for name, g in (("priority", R[R.block == 0]), ("others", R[R.block == 1].head(100))):
+    for name, g in (("priority", R[R.block == 0]), ("others", R[R.block == 1].head(100)), ("tm", R[R.block == TM_BLOCK].head(100))):
         neurons = [{"name": f"{k} ({(g.putative_type == k).sum()})", "color": COLOR[k], "ids": g[g.putative_type == k].root_id_curr.tolist()}
                    for k in COLOR if (g.putative_type == k).any()]
         if not neurons:
@@ -222,6 +228,17 @@ def cmd_build(a):
     O = O[O.ok.astype(str) == "True"]
     xyz, root_now = dict(zip(O.root, O.xyz)), dict(zip(O.root, O.root_now))
     SR = sheet_rows(a.book)
+    # what people typed on the T2T3s tab itself is kept: confirmed_type, checker, chk_date, their own notes, and a
+    # status / proofreader the other tabs and SeaTable do not have
+    import openpyxl
+    from faab.partners.sheet import cell_text as s, scan_book
+    own = {}
+    for y in scan_book(openpyxl.load_workbook(a.book)):
+        if y["tab"] == TAB:
+            for k in ("root_id_curr", "root_id_orig"):
+                if s(y["values"].get(k)).isdigit():
+                    own.setdefault(s(y["values"].get(k)), y["values"])
+    made = ("soma on Tm side", "soma on Tm side?", "no point found on the cell", "fiber leaves the medulla on the Tm side", "wired like the Tm cells")
     recs = []
     for x in S.itertuples(index=False):
         r0 = str(x.root).split(".")[0]
@@ -237,21 +254,31 @@ def cmd_build(a):
         if r not in xyz:
             notes.append("no point found on the cell")
         soma = SOMA.get(x.soma, "" if x.soma == "no nucleus" else "between the two sides")
-        if soma == "Tm side":
+        call = getattr(x, "call", "")
+        tm = call == "Tm"
+        if tm or (call == "open" and isinstance(getattr(x, "call_why", None), str) and x.call_why):
+            notes.append(str(x.call_why))
+        elif soma == "Tm side":
             notes.append("soma on Tm side")
+        o = own.get(cur) or own.get(r) or own.get(r0) or {}
+        notes += [t for t in (p.strip() for p in s(o.get("notes")).split(";")) if t and t not in made and t not in notes]
         n_lo = int(x.out_LO_R) if pd.notna(x.out_LO_R) else 0
         n_out = int(x.n_out) if pd.notna(x.n_out) else 0
         why = [SHAPE[x.what], f"{n_lo} of {n_out} outputs in the lobula"]
         d = float(x.dist_cols) if pd.notna(x.dist_cols) else np.nan
         strong = int(x.n_strong_main) if pd.notna(x.n_strong_main) else 0
-        recs.append(dict(root_id_orig=r0, root_id_curr=cur, xyz=xyz.get(r, ""), side="R", putative_type=x.what, annotation=label,
-                         status=status, pr_date=best[3] if best else "",
-                         proofreader=(best[2] if best and best[2] else (s_["proofreader"] if s_ is not None else "")),
-                         chk_date=best[5] if best else "", checker=best[4] if best else "", notes="; ".join(notes),
+        if not status and s(o.get("status")):  # typed on this tab only
+            status = s(o.get("status"))
+        recs.append(dict(root_id_orig=r0, root_id_curr=cur, xyz=xyz.get(r, ""), side="R",
+                         putative_type="Tm-like" if tm else TYPE.get(x.what, x.what), annotation=label,
+                         status=status, pr_date=(best[3] if best else "") or o.get("pr_date") or "",
+                         proofreader=(best[2] if best and best[2] else (s_["proofreader"] if s_ is not None else "")) or s(o.get("proofreader")),
+                         chk_date=(best[5] if best else "") or o.get("chk_date") or "", checker=(best[4] if best else "") or s(o.get("checker")),
+                         notes="; ".join(notes),
                          SeaTable=f"present: {label}" if label else "", link="",
                          distance_columns="" if np.isnan(d) else f"{d:.1f}", pathway_synapses=pathway_text(x), soma=soma,
-                         confirmed_type="", reason="; ".join(why), tracked_in="; ".join(dict.fromkeys(y[0] for y in rows)),
-                         _d=d if not np.isnan(d) else 1e9, block=0 if (d <= NEAR or strong >= 1) else 1))
+                         confirmed_type=s(o.get("confirmed_type")), reason="; ".join(why), tracked_in="; ".join(dict.fromkeys(y[0] for y in rows)),
+                         _d=d if not np.isnan(d) else 1e9, block=TM_BLOCK if tm else (0 if (d <= NEAR or strong >= 1) else 1)))
     R = pd.DataFrame(recs).drop_duplicates("root_id_curr")
     R = R.sort_values(["block", "_d", "root_id_curr"])
     for c in ("pr_date", "chk_date"):
@@ -261,12 +288,16 @@ def cmd_build(a):
     lines = [f">>> T2 / T3 candidates, right optic lobe: {len(R)} cells, nearest to the PR group 1 home column first (updated {now:%Y-%m-%d %H:%M} UTC)"]
     titles = {0: (f"priority: {{n}} cells within {NEAR:.0f} columns of the home column, or with a connection of 3 or more synapses "
                   "to a PR+1 / PR+2 / PR+3 cell ({k})", "priority"),
-              1: ("other candidates: {n} cells ({k}); the link shows the nearest 100", "others")}
-    for b in (0, 1):
+              1: ("other candidates: {n} cells ({k}); the link shows the nearest 100", "others"),
+              TM_BLOCK: ("likely Tm cells, not T2 / T3: {n} cells (soma on the Tm side, a fiber leaving the medulla on the Tm side, or "
+                         "wired like the Tm cells; the reason is in notes); the link shows the nearest 100", "tm")}
+    for b in (0, 1, TM_BLOCK):
         g = R[R.block == b]
+        if not len(g):
+            continue
         n = g.putative_type.value_counts()
         title = [""] * len(COLS)
-        title[0] = titles[b][0].format(n=len(g), k=", ".join(f"{k} {int(n.get(k, 0))}" for k in COLOR))
+        title[0] = titles[b][0].format(n=len(g), k=", ".join(f"{k} {int(n.get(k, 0))}" for k in COLOR if n.get(k, 0)))
         title[COLS.index("link")] = L.get(titles[b][1], "")
         lines.append("\t".join(title).rstrip("\t"))
         lines.append("\t".join(COLS))
@@ -274,19 +305,21 @@ def cmd_build(a):
             lines.append("\t".join("" if (v is None or (isinstance(v, float) and np.isnan(v))) else str(v).replace("\t", " ") for v in y))
         lines.append("")
     lines += [
-        "note: how the cells were found - cells of the right optic lobe with a compact arbor in the medulla and their "
-        "outputs in the lobula, as T2 and T3 cells have in the fly; they are sorted by the shape of the medulla arbor into "
-        "T3-like (proximal layers only), T2a-like (mostly proximal), and T2-like (distal and proximal). T2-like cells can "
-        "also be Tm cells: a soma on the Tm side says so.",
+        "note: how the cells were found - cells of the right optic lobe with inputs in the medulla and outputs in the "
+        "lobula, as T2 and T3 cells have in the fly. What tells a T2 / T3 cell from a Tm cell is the soma: T cells have it "
+        "beside the lobula plate (with the T4 / T5 somas), Tm cells beside the lamina. The soma column says which side; "
+        "blank = no soma attached yet, so tracing such a cell to its soma is the first step.",
+        "note: putative_type is the shape of the medulla arbor: T3-like (proximal layers only), T2a-like (mostly proximal), "
+        "T2-like (distal and proximal), T-like (soma on the T side, another arbor shape), Tm-like (see the last block).",
         "note: distance_columns = distance of the cell's synapses from the PR group 1 home column, in columns; "
         "pathway_synapses = its synapses today with the cells of the PRg1toT4T5 tab (PR+1, PR+2, PR+3, T4T5-1).",
         "note: to confirm, write the type in confirmed_type (T2, T2a, T3, or what the cell is instead) and your name in "
         "checker (date in chk_date).",
         "note: the links on the block lines show the cells colored by shape: T3-like blue, T2a-like orange, T2-like "
-        "reddish purple."]
+        "reddish purple, T-like bluish green, Tm-like grey."]
     out = fig(f"{stamp}_t2t3_tab.tsv")
     open(out, "w").write("\n".join(lines) + "\n")
-    print(pd.crosstab(R.block.map({0: "priority", 1: "others"}), R.putative_type).to_string())
+    print(pd.crosstab(R.block.map({0: "priority", 1: "others", TM_BLOCK: "likely Tm"}), R.putative_type).to_string())
     print(f"rows {len(R)}; with a point {int((R.xyz != '').sum())}; status {R.status.replace('', '(blank)').value_counts().to_dict()}; "
           f"tracked on other tabs {int((R.tracked_in != '').sum())}; in SeaTable {int((R.SeaTable != '').sum())}; soma {R.soma.replace('', '(none found)').value_counts().to_dict()}; "
           f"roots changed since the search {int((R.root_id_orig != R.root_id_curr).sum())}; written {out}")
