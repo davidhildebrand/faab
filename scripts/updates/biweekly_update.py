@@ -37,8 +37,8 @@ CAVE users by the roster's initials.
         that; axis lines off, no side panel). Scenes with view 'side' (the pathways, and the new cells one kind per
         picture) are seen from the side of the optic lobe: view direction orthogonal to the neuropils' long axis,
         lamina on top (side_view). A per-kind picture is cropped to its cells (frame_on: the cells' synapse positions
-        in the local synapse snapshot, which pulls new checkpoints first) when they fill less than the lobe view, and
-        draws the neuropils in light grey with outlines (TILE_MESH). CAVE read-only: one is_latest_roots call,
+        in the local synapse snapshot, which pulls new checkpoints first) when they fill less than the lobe view.
+        Every picture draws the neuropils in light grey with outlines (PIC_MESH). CAVE read-only: one is_latest_roots call,
         get_latest_roots for stale ids (15 s apart), one state upload per scene. -> <stamp>_biweekly_links.json
   crop SHOTS.json LINKS.json OUT_DIR
         the screenshots (SHOTS.json: scene -> file) cut to the 3D view at the slides' picture shapes -> OUT_DIR/<scene>.jpg
@@ -88,7 +88,7 @@ SIDE_DROP = 25000.0      # nm: how far below the neuropils' middle the side view
 SHOT, TILE = (880, 600), (296, 266)  # picture shapes on the slides (px): one picture beside a table; one small picture per kind
 FRAME_PAD = (0.15, 12000.0)  # room around the cells a per-kind picture is cropped to: a share of their extent + nm, per side
 FRAME_MIN = 3500         # the closest a per-kind picture zooms in (projection scale; the view is ~56 um high)
-TILE_MESH = (0.38, 4.0, "#D0D4DC")  # neuropil meshes in the per-kind pictures: opacity, outline strength, one light grey
+PIC_MESH = (0.50, 3.5, "#D0D4DC")  # neuropil meshes in every picture: opacity, outline sharpness (lower = broader), one light grey
 #                          (the links' default, 0.03 in the scene's dark colors with no outline, hardly shows on black)
 
 
@@ -548,7 +548,8 @@ def cmd_links(a):
             keep = cur if share >= 1 else [cur[j] for j in sorted(rng.choice(len(cur), max(1, round(len(cur) * share)), replace=False))] if cur else []
             if keep:
                 layers.append({"name": f"{l['name']} ({len(keep)}" + (f" of {len(cur)})" if len(keep) < len(cur) else ")"), "color": l["color"], "ids": keep})
-        spec = {"meshes": [{"kind": "OL", "segments": ["21", "22", "23", "24"], "alpha": 0.12}], "neurons": layers, "layout": "3d", "view": "anterior"}
+        spec = {"meshes": [{"kind": "OL", "segments": ["21", "22", "23", "24"], "alpha": PIC_MESH[0], "color": PIC_MESH[2]}],
+                "neuropil_alpha_scale": 1.0, "neurons": layers, "layout": "3d", "view": "anterior"}
         if v.get("center"):
             # one framing for every picture of a deck (--scale): the middle of all scenes' cells. Without it each
             # scene is framed on its own cells, 68 x their 95% radius in um (a cell's point says little about how
@@ -559,20 +560,17 @@ def cmd_links(a):
             spec["view"], spec["position"], spec["scale"] = side[0], side[1], a.side_scale or SIDE_SCALE
         framed = None
         if v.get("view") == "side" and v.get("kind"):
-            # a per-kind picture: cropped to its cells when they fill less than the lobe view, neuropils drawn stronger
+            # a per-kind picture: cropped to its cells when they fill less than the lobe view
             if snap is None:
                 from faab import synsnap
                 snap = synsnap.Snapshot()
             framed = frame_on({i for l in v["layers"] for i in l["ids"]} | {i for l in layers for i in l["ids"]}, side[3], snap)
             if framed and framed[1] < 0.8 * spec["scale"]:
                 spec["position"], spec["scale"] = framed[0], max(FRAME_MIN, framed[1])
-            spec["meshes"][0].update(alpha=TILE_MESH[0], color=TILE_MESH[2])
-            spec["neuropil_alpha_scale"] = 1.0
         state = nglink.clean_state(nglink.build(spec))
-        if v.get("view") == "side" and v.get("kind"):
-            for L_ in state["layers"]:
-                if L_.get("name") == nglink.BASE_MESH["OL"]:
-                    L_["meshSilhouetteRendering"] = TILE_MESH[1]
+        for L_ in state["layers"]:  # the neuropils' outlines
+            if L_.get("name") == nglink.BASE_MESH["OL"]:
+                L_["meshSilhouetteRendering"] = PIC_MESH[1]
         state["showAxisLines"] = False
         state["selectedLayer"] = {"visible": False}
         if name.startswith("inputs_"):  # wide-field cells (CT1 and the like) would hide the rest: see-through
