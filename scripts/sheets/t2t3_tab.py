@@ -308,9 +308,12 @@ def cmd_build(a):
         "note: how the cells were found - cells of the right optic lobe with inputs in the medulla and outputs in the "
         "lobula, as T2 and T3 cells have in the fly. What tells a T2 / T3 cell from a Tm cell is the soma: T cells have it "
         "beside the lobula plate (with the T4 / T5 somas), Tm cells beside the lamina. The soma column says which side; "
-        "blank = no soma attached yet, so tracing such a cell to its soma is the first step.",
+        "'between the two sides' = a soma beside the proximal medulla, which does not decide it; blank = no soma attached "
+        "yet, so tracing such a cell to its soma is the first step. Where the soma does not decide, the cell's wiring "
+        "does: T cells make almost no output synapses in the medulla and get no input from lamina cells.",
         "note: putative_type is the shape of the medulla arbor: T3-like (proximal layers only), T2a-like (mostly proximal), "
-        "T2-like (distal and proximal), T-like (soma on the T side, another arbor shape), Tm-like (see the last block).",
+        "T2-like (distal and proximal), T-like (a T cell by its soma or wiring, with another arbor shape), Tm-like (see the last block). A T2-like arbor "
+        "alone does not make a T2 cell: nearly all cells with that arbor are Tm cells.",
         "note: distance_columns = distance of the cell's synapses from the PR group 1 home column, in columns; "
         "pathway_synapses = its synapses today with the cells of the PRg1toT4T5 tab (PR+1, PR+2, PR+3, T4T5-1).",
         "note: to confirm, write the type in confirmed_type (T2, T2a, T3, or what the cell is instead) and your name in "
