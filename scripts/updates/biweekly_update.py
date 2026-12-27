@@ -36,8 +36,10 @@ CAVE users by the roster's initials.
         one Spelunker link per scene, framed for screenshots (at most MAX_CELLS cells, a seeded random sample beyond
         that; axis lines off, no side panel). Scenes with view 'side' (the pathways, and the new cells one kind per
         picture) are seen from the side of the optic lobe: view direction orthogonal to the neuropils' long axis,
-        lamina on top (side_view). CAVE read-only: one is_latest_roots call, get_latest_roots for stale ids (15 s
-        apart), one state upload per scene. -> <stamp>_biweekly_links.json
+        lamina on top (side_view). A per-kind picture is cropped to its cells (frame_on: the cells' synapse positions
+        in the local synapse snapshot, which pulls new checkpoints first) when they fill less than the lobe view, and
+        draws the neuropils in light grey with outlines (TILE_MESH). CAVE read-only: one is_latest_roots call,
+        get_latest_roots for stale ids (15 s apart), one state upload per scene. -> <stamp>_biweekly_links.json
   crop SHOTS.json LINKS.json OUT_DIR
         the screenshots (SHOTS.json: scene -> file) cut to the 3D view at the slides' picture shapes -> OUT_DIR/<scene>.jpg
   deck METRICS.json LINKS.json IMAGES.json OUT_DIR
@@ -84,6 +86,10 @@ NICE = {"unknown": "not yet typed", "other typed": "other typed cells", "T4 / T5
 SIDE_SCALE = 17000       # projection scale of the side view: the lamina to the lobula plate, with room for the photoreceptor axons
 SIDE_DROP = 25000.0      # nm: how far below the neuropils' middle the side view is centered
 SHOT, TILE = (880, 600), (296, 266)  # picture shapes on the slides (px): one picture beside a table; one small picture per kind
+FRAME_PAD = (0.15, 12000.0)  # room around the cells a per-kind picture is cropped to: a share of their extent + nm, per side
+FRAME_MIN = 3500         # the closest a per-kind picture zooms in (projection scale; the view is ~56 um high)
+TILE_MESH = (0.38, 4.0, "#D0D4DC")  # neuropil meshes in the per-kind pictures: opacity, outline strength, one light grey
+#                          (the links' default, 0.03 in the scene's dark colors with no outline, hardly shows on black)
 
 
 def side_view(side="R"):
@@ -119,7 +125,33 @@ def side_view(side="R"):
     a, b = allv @ right, allv @ down
     # the middle of the neuropils, moved SIDE_DROP down the picture: the T4 / T5 cell bodies lie below the lobula plate
     mid = right * (a.min() + a.max()) / 2 + down * ((b.min() + b.max()) / 2 + SIDE_DROP) + np.cross(right, down) * np.median(allv @ np.cross(right, down))
-    return [round(float(x), 5) for x in q], (mid / VOXNM).round(0).tolist(), (float(np.ptp(a)) / 1000, float(np.ptp(b)) / 1000)
+    return ([round(float(x), 5) for x in q], (mid / VOXNM).round(0).tolist(), (float(np.ptp(a)) / 1000, float(np.ptp(b)) / 1000),
+            np.array([right, down, np.cross(right, down)]))
+
+
+def frame_on(ids, axes, snap, shape=TILE):
+    """(center in voxels, projection scale, cells with synapses) of a side view cropped to some cells (David
+    2026-12-27: the per-kind pictures were "not cropped to the added cells"), or None when too few of them have
+    synapses in the local synapse snapshot (ids edited after its newest checkpoint have none there).
+
+    The box is the middle 98% of the cells' synapse positions along the picture's right and down directions, plus
+    FRAME_PAD (cell bodies and bare fibers lie outside the synapses). The crop of a screenshot shows about 0.9 of the
+    view's height, and a view is about projectionScale x 16 nm high."""
+    q = [int(i) for i in ids]
+    P, have = [], set()
+    for side in ("pre", "post"):
+        s = snap.synapses(**{side: q}, positions=True)
+        if len(s):
+            P.append(s[[f"{side}_x", f"{side}_y", f"{side}_z"]].to_numpy(float) * VOXNM)
+            have |= set(s[f"{side}_root"].astype(str))
+    if len(have) < max(1, len(q) // 2):
+        return None
+    P = np.vstack(P) @ axes.T  # along the picture's right, down, and into-the-picture directions (nm)
+    lo, hi = np.percentile(P[:, :2], 1, axis=0), np.percentile(P[:, :2], 99, axis=0)
+    size = (hi - lo) * (1 + 2 * FRAME_PAD[0]) + 2 * FRAME_PAD[1]
+    mid = np.r_[(lo + hi) / 2, np.median(P[:, 2])] @ axes
+    scale = max(size[1], size[0] * shape[1] / shape[0]) / (0.9 * 16.0)
+    return (mid / VOXNM).round(0).tolist(), int(round(scale, -2)), len(have)
 
 
 def ids_in(text):
@@ -493,6 +525,7 @@ def cmd_links(a):
         if set(a.only) - set(scenes):
             raise SystemExit(f"--only: no such scene {sorted(set(a.only) - set(scenes))}")
     side = side_view() if any(v.get("view") == "side" for v in scenes.values()) else None
+    snap = None  # the local synapse snapshot, opened for the first per-kind picture
     c = cave_client()
     ids = sorted({i for v in scenes.values() for l in v["layers"] for i in l["ids"]})
     ok = dict(zip(ids, np.asarray(c.chunkedgraph.is_latest_roots([int(i) for i in ids])).astype(bool)))
@@ -524,7 +557,22 @@ def cmd_links(a):
             spec["scale"] = a.scale or max(4000, round(68 * v.get("extent_um", 80)))
         if v.get("view") == "side":  # from the side of the optic lobe, framed on its neuropils (the same for every such scene)
             spec["view"], spec["position"], spec["scale"] = side[0], side[1], a.side_scale or SIDE_SCALE
+        framed = None
+        if v.get("view") == "side" and v.get("kind"):
+            # a per-kind picture: cropped to its cells when they fill less than the lobe view, neuropils drawn stronger
+            if snap is None:
+                from faab import synsnap
+                snap = synsnap.Snapshot()
+            framed = frame_on({i for l in v["layers"] for i in l["ids"]} | {i for l in layers for i in l["ids"]}, side[3], snap)
+            if framed and framed[1] < 0.8 * spec["scale"]:
+                spec["position"], spec["scale"] = framed[0], max(FRAME_MIN, framed[1])
+            spec["meshes"][0].update(alpha=TILE_MESH[0], color=TILE_MESH[2])
+            spec["neuropil_alpha_scale"] = 1.0
         state = nglink.clean_state(nglink.build(spec))
+        if v.get("view") == "side" and v.get("kind"):
+            for L_ in state["layers"]:
+                if L_.get("name") == nglink.BASE_MESH["OL"]:
+                    L_["meshSilhouetteRendering"] = TILE_MESH[1]
         state["showAxisLines"] = False
         state["selectedLayer"] = {"visible": False}
         if name.startswith("inputs_"):  # wide-field cells (CT1 and the like) would hide the rest: see-through
@@ -535,7 +583,8 @@ def cmd_links(a):
         url = c.state.build_neuroglancer_url(c.state.upload_state_json(state), ngl_url="https://spelunker.cave-explorer.org")
         out[name] = dict(title=v["title"], url=url, shown=sum(len(l["ids"]) for l in layers), total=total, view=v.get("view", "anterior"),
                          layers=[dict(name=l["name"], color=l["color"], n=len(l["ids"])) for l in layers], **({"kind": v["kind"]} if v.get("kind") else {}))
-        print(f"  {name}: {out[name]['shown']} of {total} cells, scale {spec.get('scale')}  {url}", flush=True)
+        note = f", cropped to the cells ({framed[2]} with synapses)" if framed and spec["scale"] != (a.side_scale or SIDE_SCALE) else ""
+        print(f"  {name}: {out[name]['shown']} of {total} cells, scale {spec.get('scale')}{note}  {url}", flush=True)
     json.dump(out, open(path, "w"), indent=1)
     print("written", path)
 
