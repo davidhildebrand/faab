@@ -64,7 +64,10 @@ tabs, never row numbers (rows move).
 Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (private); everything else in one folder
 next to the code, ~/faab-ol-bot/state on the Ubuntu machine (FAAB_OL_BOT_HOME overrides): settings.json, state.json,
 last_run.txt, serve.log + logs/, reports/, activity/, cache/, in_progress.json (stale_in_progress), and snapshots/ (a
-dated copy of the live sheet from every daily check, ~1 MB each, kept; --no-snapshot turns it off; David 2026-12-18).
+dated copy of the live sheet from every daily check, <stamp>_FAAB_OpticLobeTargets_BotSnapshot.xlsx, ~1 MB each, kept;
+David 2026-12-18; and since 2026-12-28 a copy of SeaTable's whole aedes_main table under the same stamp,
+<stamp>_SeaTable_aedes_main_BotSnapshot.tsv.gz, ~1 MB each, kept, with SeaTable's row ids; --no-snapshot turns both
+off; --seatable-now takes one SeaTable copy at once and stops; a SeaTable copy that fails is named in the report).
 Before 2026-12-04 it was tmp/faab_ol_bot (move it: see the guide).
 Every report lists every open issue, every day, until it is resolved (David 2026-12-05: "it should report any existing
 issues until they are resolved"); a day with none posts an all-clear. The DMs to people are gentler (David 2026-12-12:
@@ -389,6 +392,39 @@ class Cells(dict):
     rows = None
 
 
+def seatable_table():
+    """SeaTable's aedes_main table, opened read-only (FAAB_SEATABLE_TOKEN, else seaserpent's own token)"""
+    import seaserpent as ss
+    tok = os.environ.get("FAAB_SEATABLE_TOKEN")
+    return ss.Table("aedes_main", server=os.environ.get("FAAB_SEATABLE_SERVER", SEATABLE_SERVER), read_only=True,
+                    progress=False, **({"base_token": tok} if tok else {}))
+
+
+def seatable_snapshot(path):
+    """A dated copy of the whole SeaTable aedes_main table (David 2026-12-28: "Set up daily SeaTable backups on the
+    bot machine"): one line per row, every column as SeaTable gives it, then SeaTable's own row fields (_id = the row
+    id, which finds a row in two copies and in SeaTable's activity log whatever its labels become; _ctime / _mtime /
+    _creator / _last_modifier where given). Tab-separated, gzipped, written whole or not at all. One read-only query,
+    no CAVE call. Returns (rows, note); on no access (0, why) and nothing is written"""
+    try:
+        tab = seatable_table()
+        recs = tab.query("SELECT * FROM aedes_main", no_limit=True)
+        if not recs:
+            return 0, "SeaTable copy: the table came back empty, nothing written"
+        first = [str(c) for c in tab.columns]
+        keys = list(dict.fromkeys(k for r in recs for k in r))
+        cols = [k for k in first if k in keys] + sorted(k for k in keys if k not in first)
+        # dtype=object: a number column with one empty cell would become float64 ('20870.0', rounded 18-digit ids)
+        df = pd.DataFrame.from_records(recs, columns=cols).astype(object)
+        tmp_path = path + ".tmp"
+        df.to_csv(tmp_path, sep="\t", index=False, compression="gzip")
+        os.replace(tmp_path, path)
+    except Exception as e:  # no token, no network, a changed table, a full disk: the check itself goes on
+        return 0, f"SeaTable copy failed ({type(e).__name__}): no copy of SeaTable was kept today"
+    return len(df), (f"SeaTable copy: {len(df)} rows, {len(cols)} columns, {os.path.getsize(path) / 1e6:.1f} MB, "
+                     f"{os.path.basename(path)}")
+
+
 def seatable_cells(c, t):
     """({live root of a SeaTable aedes_main row: [the statuses of its rows]}, note): one read-only SeaTable query
     (supervoxel ids, statuses, and the label columns for incomplete_label) and one get_roots call; a row without a
@@ -397,10 +433,7 @@ def seatable_cells(c, t):
     None and incomplete_label alone is skipped"""
     q = "SELECT supervoxel_id, root_id, status{} FROM aedes_main"
     try:
-        import seaserpent as ss
-        tok = os.environ.get("FAAB_SEATABLE_TOKEN")
-        tab = ss.Table("aedes_main", server=os.environ.get("FAAB_SEATABLE_SERVER", SEATABLE_SERVER), read_only=True,
-                       progress=False, **({"base_token": tok} if tok else {}))
+        tab = seatable_table()
         try:
             recs = tab.query(q.format(", serial_id, annotator, " + ", ".join(f"`{f}`" for f in LABEL_FIELDS)),
                              no_limit=True)
@@ -1987,7 +2020,10 @@ def main():
     ap.add_argument("--all", action="store_true", help="(no effect since 2026-12-05: every open issue is always listed)")
     ap.add_argument("--no-state", action="store_true", help="neither read nor update the state file")
     ap.add_argument("--snapshot", action=argparse.BooleanOptionalAction, default=True,
-                    help="keep a dated copy of the live sheet from each daily check in snapshots/ (default on)")
+                    help="keep a dated copy of the live sheet and of SeaTable's aedes_main table from each daily "
+                    "check in snapshots/ (default on)")
+    ap.add_argument("--seatable-now", action="store_true", help="take one copy of SeaTable's aedes_main table into "
+                    "snapshots/ now and stop (read-only; nothing is posted)")
     ap.add_argument("--max-lines", type=int, default=40, help="issues listed per check")
     ap.add_argument("--serve", action="store_true", help="stay running and check every day at --at UTC")
     ap.add_argument("--at", default="06:30", help="daily check time, UTC HH:MM (with --serve)")
@@ -2010,6 +2046,12 @@ def main():
     if a.activity_now:
         os.makedirs(OUT, exist_ok=True)
         return None if run_activity(site=a.site) else sys.exit(1)
+    if a.seatable_now:
+        os.makedirs(os.path.join(OUT, "snapshots"), exist_ok=True)
+        n_st, st_note = seatable_snapshot(os.path.join(OUT, "snapshots",
+                                                       f"{utc_stamp()}_SeaTable_aedes_main_BotSnapshot.tsv.gz"))
+        print(st_note + (f"\nin {os.path.join(OUT, 'snapshots')}" if n_st else ""))
+        return None if n_st else sys.exit(1)
     if a.cell:
         if not (a.book or a.live) or not CELL_ID.fullmatch(a.cell):
             ap.error("--cell needs an 18-digit root id and --book BACKUP.xlsx or --live")
@@ -2054,12 +2096,17 @@ def main():
         print(f"quiet period until {quiet[1]:%Y-%m-%d %H:%M} UTC" + (f" ({quiet[2]})" if quiet[2] else "")
               + f", from {quiet[3]}: the check runs, nothing is posted")
         a.post = False
+    notes = []
     if keep and a.snapshot:  # a dated copy of the live sheet every day (David 2026-12-18): backups + history (~1 MB)
         os.makedirs(os.path.join(OUT, "snapshots"), exist_ok=True)
         shutil.copy2(book, os.path.join(OUT, "snapshots", f"{stamp}_FAAB_OpticLobeTargets_BotSnapshot.xlsx"))
+        # and of SeaTable (David 2026-12-28), next to it, under the same stamp; a failed copy is named in the report
+        n_st, st_note = seatable_snapshot(os.path.join(OUT, "snapshots", f"{stamp}_SeaTable_aedes_main_BotSnapshot.tsv.gz"))
+        print(st_note, flush=True)
+        if not n_st:
+            notes.append(st_note)
     rows = scan(openpyxl.load_workbook(book))
     print(f"{len(rows)} rows with a root id in {len({x['tab'] for x in rows})} tabs; checking", flush=True)
-    notes = []
     off = checks_off()
     hist_path = os.path.join(OUT, IN_PROGRESS)
     history = {} if a.no_state or not os.path.exists(hist_path) else json.load(open(hist_path))

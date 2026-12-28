@@ -650,6 +650,7 @@ next to the code, `~/faab-ol-bot/state`:
 | `reports/` | each check's message (`<stamp>_message.md`) and all its open issues (`<stamp>_issues.tsv`) |
 | `activity/` | the time-spent page: the edit-log cache, its tables, the names file, the page itself |
 | `cache/` | throwaway: the downloaded sheet, `cell` answers |
+| `snapshots/` | backups, one pair per daily check under the same stamp, all kept: the live sheet (`<stamp>_FAAB_OpticLobeTargets_BotSnapshot.xlsx`, about 1 MB) and, since 2026-12-28, SeaTable's whole `aedes_main` table (`<stamp>_SeaTable_aedes_main_BotSnapshot.tsv.gz`, about 2 MB: every column, plus SeaTable's own row id, creation time, and last-change time for each row). About 1 GB a year together. `--no-snapshot` turns both off |
 
 Until 2026-12-04 this was `~/faab-ol-bot/tmp/faab_ol_bot`. If the bot's log says that folder still holds the old
 data, stop the bot (Part 5), move it, and start the bot again:
@@ -663,6 +664,14 @@ mv ~/faab-ol-bot/tmp/faab_ol_bot ~/faab-ol-bot/state
 ## Day-to-day
 
 - Each check writes `state/reports/<stamp>_message.md` (the text) and `<stamp>_issues.tsv` (all open issues).
+- Each daily check also keeps a backup of the sheet and of SeaTable in `state/snapshots/`. The SeaTable copy is read-only
+  (the same token as the SeaTable checks). If it fails, the day's report says so and the check goes on. To take one
+  SeaTable copy at once (nothing is posted):
+
+```bash
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --seatable-now
+```
+
 - To post the full list again (for example after a sheet update), run once by hand with `--all`:
 
 ```bash
