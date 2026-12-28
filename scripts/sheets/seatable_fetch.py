@@ -1,5 +1,5 @@
 """Snapshot of the SeaTable (FlyTable) aedes_main table with each row's live root (CAVE read-only: one get_roots call on
-the supervoxel ids). Writes figures/<stamp>_seatable_aedes_main.tsv (all columns + root_now) and prints the columns
+the supervoxel ids). Writes figures/<stamp>_seatable_aedes_main.tsv (all columns + root_now + row_id) and prints the columns
 and the value counts of the short-vocabulary ones. Usage: seatable_fetch.py"""
 import os
 import warnings
@@ -21,6 +21,9 @@ def main():
     stamp = utc_stamp()
     t = ss.Table("aedes_main", server=SERVER).to_frame()
     t.columns = [str(c) for c in t.columns]
+    # SeaTable's own row id (the frame's index): kept as the last column, so two copies can be compared row by row
+    # and a row can be looked up in SeaTable's activity log (Table.fetch_row_logs) whatever its labels become
+    t["row_id"] = t.index.astype(str)
     print(f"aedes_main: {len(t)} rows, {len(t.columns)} columns:\n  {list(t.columns)}")
     sv = pd.to_numeric(t["supervoxel_id"], errors="coerce")
     ok = sv.notna() & (sv > 0)
