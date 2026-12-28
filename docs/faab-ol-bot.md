@@ -650,7 +650,7 @@ next to the code, `~/faab-ol-bot/state`:
 | `reports/` | each check's message (`<stamp>_message.md`) and all its open issues (`<stamp>_issues.tsv`) |
 | `activity/` | the time-spent page: the edit-log cache, its tables, the names file, the page itself |
 | `cache/` | throwaway: the downloaded sheet, `cell` answers |
-| `snapshots/` | backups, one pair per daily check under the same stamp, all kept: the live sheet (`<stamp>_FAAB_OpticLobeTargets_BotSnapshot.xlsx`, about 1 MB) and, since 2026-12-28, SeaTable's whole `aedes_main` table (`<stamp>_SeaTable_aedes_main_BotSnapshot.tsv.gz`, about 2 MB: every column, plus SeaTable's own row id, creation time, and last-change time for each row). About 1 GB a year together. `--no-snapshot` turns both off |
+| `snapshots/` | backups: the live sheet (`<stamp>_FAAB_OpticLobeTargets_BotSnapshot.xlsx`, about 1.3 MB) and, since 2026-12-28, SeaTable's whole `aedes_main` table (`<stamp>_SeaTable_aedes_main_BotSnapshot.tsv.gz`, about 1.8 MB: every column, plus SeaTable's own row id, creation time, and last-change time for each row). Taken every hour (at the daily check's minute, so at :30) and by each daily check. A new backup that holds the same as the last one kept is deleted, so a file exists only for hours in which something changed. Kept backups are never deleted. At most about 75 MB a day if both change every hour (an estimate: about 27 GB a year), less on quiet days. `--no-snapshot` turns all of it off |
 
 Until 2026-12-04 this was `~/faab-ol-bot/tmp/faab_ol_bot`. If the bot's log says that folder still holds the old
 data, stop the bot (Part 5), move it, and start the bot again:
@@ -664,13 +664,26 @@ mv ~/faab-ol-bot/tmp/faab_ol_bot ~/faab-ol-bot/state
 ## Day-to-day
 
 - Each check writes `state/reports/<stamp>_message.md` (the text) and `<stamp>_issues.tsv` (all open issues).
-- Each daily check also keeps a backup of the sheet and of SeaTable in `state/snapshots/`. The SeaTable copy is read-only
-  (the same token as the SeaTable checks). If it fails, the day's report says so and the check goes on. To take one
-  SeaTable copy at once (nothing is posted):
+- The bot backs up the sheet and SeaTable into `state/snapshots/` every hour and at each daily check. Both are
+  read-only (the SeaTable copy uses the same token as the SeaTable checks). A backup is kept only if it differs from
+  the last one kept: "unchanged since <stamp>, not kept" in `serve.log` means the new file was deleted and the earlier
+  one stands for both times. For SeaTable "differs" means different bytes. For the sheet it means different cells,
+  formatting, links, or notes, because Google's export of an unchanged sheet is never the same bytes twice. If a
+  backup fails at the daily check, the day's report says so and the check goes on; an hourly one that fails is in
+  `serve.log`, and the next hour tries again. To take the two backups at once, by the same rule (nothing is posted):
 
 ```bash
-~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --seatable-now
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --backup-now
 ```
+
+- To take one SeaTable copy that is kept whatever it holds:
+
+```bash
+~/faab-ol-bot/venv/bin/python ~/faab-ol-bot/faab/scripts/bot/faab_ol_bot.py --seatable-backup-now
+```
+
+- The hourly backups are part of the running bot, so a change to them needs a restart (Part 5), unlike a change to
+  the checks.
 
 - To post the full list again (for example after a sheet update), run once by hand with `--all`:
 

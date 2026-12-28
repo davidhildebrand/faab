@@ -63,11 +63,16 @@ A row's cell = its root_id_curr while that is current, else the root at its xyz.
 tabs, never row numbers (rows move).
 Where it keeps things (2026-12-04): the secrets in ~/.config/faab-ol-bot/env (private); everything else in one folder
 next to the code, ~/faab-ol-bot/state on the Ubuntu machine (FAAB_OL_BOT_HOME overrides): settings.json, state.json,
-last_run.txt, serve.log + logs/, reports/, activity/, cache/, in_progress.json (stale_in_progress), and snapshots/ (a
-dated copy of the live sheet from every daily check, <stamp>_FAAB_OpticLobeTargets_BotSnapshot.xlsx, ~1 MB each, kept;
-David 2026-12-18; and since 2026-12-28 a copy of SeaTable's whole aedes_main table under the same stamp,
-<stamp>_SeaTable_aedes_main_BotSnapshot.tsv.gz, ~1 MB each, kept, with SeaTable's row ids; --no-snapshot turns both
-off; --seatable-now takes one SeaTable copy at once and stops; a SeaTable copy that fails is named in the report).
+last_run.txt, serve.log + logs/, reports/, activity/, cache/, in_progress.json (stale_in_progress), and snapshots/
+(dated backups: the live sheet, <stamp>_FAAB_OpticLobeTargets_BotSnapshot.xlsx, ~1.3 MB, David 2026-12-18; and since
+2026-12-28 SeaTable's whole aedes_main table under the same stamp, <stamp>_SeaTable_aedes_main_BotSnapshot.tsv.gz,
+~1.8 MB, with SeaTable's row ids. Taken by every daily check and, with --serve, every hour at the check's minute
+(David 2026-12-28: "every hour unless the 'current' backup is byte identical to the previous backup, in which case it
+is deleted"): a new backup that holds the same as the last one kept is deleted (keep_if_changed: the same bytes for
+SeaTable; for the sheet the same cells, formatting, links, and notes, because Google's export of an unchanged sheet
+is never the same bytes twice). Kept ones are never deleted. --no-snapshot turns all of it off; --backup-now takes
+the two by the same rule and stops; --seatable-backup-now takes one SeaTable copy, kept whatever it holds, and stops;
+a backup that fails at the daily check is named in the report, an hourly one that fails is in serve.log).
 Before 2026-12-04 it was tmp/faab_ol_bot (move it: see the guide).
 Every report lists every open issue, every day, until it is resolved (David 2026-12-05: "it should report any existing
 issues until they are resolved"); a day with none posts an all-clear. The DMs to people are gentler (David 2026-12-12:
@@ -140,7 +145,8 @@ Usage: faab_ol_bot.py (--book BACKUP.xlsx | --live) [--post] [--all] [--no-state
        faab_ol_bot.py --serve [--post] [--pull] [--at 06:30] [--run-now] [--activity [--site DIR | --host]]
                       [--listen] [--book BACKUP.xlsx]
        faab_ol_bot.py --cell ROOT_ID (--book BACKUP.xlsx | --live)
-       faab_ol_bot.py --activity-now [--site DIR]"""
+       faab_ol_bot.py --activity-now [--site DIR]
+       faab_ol_bot.py --backup-now | --seatable-backup-now"""
 import argparse
 import collections
 import datetime
@@ -404,8 +410,10 @@ def seatable_snapshot(path):
     """A dated copy of the whole SeaTable aedes_main table (David 2026-12-28: "Set up daily SeaTable backups on the
     bot machine"): one line per row, every column as SeaTable gives it, then SeaTable's own row fields (_id = the row
     id, which finds a row in two copies and in SeaTable's activity log whatever its labels become; _ctime / _mtime /
-    _creator / _last_modifier where given). Tab-separated, gzipped, written whole or not at all. One read-only query,
-    no CAVE call. Returns (rows, note); on no access (0, why) and nothing is written"""
+    _creator / _last_modifier where given). Tab-separated, gzipped, written whole or not at all. The gzip header holds
+    no time and no file name, so an unchanged table gives a byte-identical file (keep_if_changed relies on it). One
+    read-only query, no CAVE call. Returns (rows, note); on no access (0, why) and nothing is written"""
+    import gzip
     try:
         tab = seatable_table()
         recs = tab.query("SELECT * FROM aedes_main", no_limit=True)
@@ -417,12 +425,103 @@ def seatable_snapshot(path):
         # dtype=object: a number column with one empty cell would become float64 ('20870.0', rounded 18-digit ids)
         df = pd.DataFrame.from_records(recs, columns=cols).astype(object)
         tmp_path = path + ".tmp"
-        df.to_csv(tmp_path, sep="\t", index=False, compression="gzip")
+        with open(tmp_path, "wb") as fh, gzip.GzipFile(filename="", fileobj=fh, mode="wb", mtime=0) as gz:
+            gz.write(df.to_csv(sep="\t", index=False).encode("utf-8"))
         os.replace(tmp_path, path)
     except Exception as e:  # no token, no network, a changed table, a full disk: the check itself goes on
-        return 0, f"SeaTable copy failed ({type(e).__name__}): no copy of SeaTable was kept today"
+        return 0, f"SeaTable copy failed ({type(e).__name__}): no copy of SeaTable was kept this time"
     return len(df), (f"SeaTable copy: {len(df)} rows, {len(cols)} columns, {os.path.getsize(path) / 1e6:.1f} MB, "
                      f"{os.path.basename(path)}")
+
+
+SNAP_SHEET, SNAP_SEATABLE = "_FAAB_OpticLobeTargets_BotSnapshot.xlsx", "_SeaTable_aedes_main_BotSnapshot.tsv.gz"
+
+
+def book_signature(path):
+    """what a workbook holds, for 'did the sheet change?': per tab (in order) a hash of every cell's value, bold /
+    italic / strike / underline, font and fill color, number format, link, and note, plus the merged ranges. Needed
+    because Google's xlsx export of an UNCHANGED sheet differs from one download to the next (the order of its shared
+    strings and styles, and the zip's times: measured 2026-12-28, two exports 20 s apart), so the files' bytes say
+    nothing; this signature was equal for those two"""
+    import hashlib
+
+    def color(c):
+        if c is None:
+            return ""
+        return str(c.rgb) if c.type == "rgb" else f"{c.type}:{c.theme if c.type == 'theme' else c.indexed}:{c.tint}"
+
+    sig = []
+    for ws in openpyxl.load_workbook(path).worksheets:
+        h = hashlib.sha256()
+        for row in ws.iter_rows():
+            for c in row:
+                if c.value is None and not c.has_style:
+                    continue
+                f, fill = c.font, c.fill
+                link = (c.hyperlink.target or c.hyperlink.location or "") if c.hyperlink else ""
+                h.update("\x1f".join([
+                    c.coordinate, repr(c.value), str(f.b), str(f.i), str(f.strike), str(f.u), color(f.color),
+                    str(fill.fill_type), color(fill.fgColor) if fill.fill_type else "", str(c.number_format), link,
+                    c.comment.text if c.comment else ""]).encode("utf-8") + b"\x1e")
+        h.update(repr(sorted(str(m) for m in ws.merged_cells.ranges)).encode("utf-8"))
+        sig.append((ws.title, h.hexdigest()))
+    return sig
+
+
+def same_backup(a, b):
+    """do two backup files hold the same thing? The same bytes; for two workbooks also the same book_signature (see
+    there why bytes do not do for the sheet). A file that cannot be read counts as different (so it is kept)"""
+    import filecmp
+    try:
+        if filecmp.cmp(a, b, shallow=False):
+            return True
+        return a.endswith(".xlsx") and b.endswith(".xlsx") and book_signature(a) == book_signature(b)
+    except Exception:
+        return False
+
+
+def keep_if_changed(path):
+    """David 2026-12-28: backups "every hour unless the 'current' backup is byte identical to the previous backup, in
+    which case it is deleted". Compares a backup just written with the newest earlier one of its kind in the same
+    folder (same_backup) and deletes the NEW file when they hold the same; the earlier one then stands for both
+    times. Returns that earlier file's name, or '' when the new file was kept"""
+    folder, name = os.path.split(path)
+    kind = next((k for k in (SNAP_SHEET, SNAP_SEATABLE) if name.endswith(k)), None)
+    earlier = sorted(f for f in os.listdir(folder) if kind and f.endswith(kind) and f < name)
+    if earlier and same_backup(os.path.join(folder, earlier[-1]), path):
+        os.remove(path)
+        return earlier[-1]
+    return ""
+
+
+def backup(stamp, book=None):
+    """the two backups under one stamp in snapshots/: the live sheet (book = a workbook just exported, else it is
+    exported now) and SeaTable's aedes_main table, each kept only if it differs from the last one kept
+    (keep_if_changed). Read-only on both; no CAVE call. Returns (lines to print, lines on what failed)"""
+    folder = os.path.join(OUT, "snapshots")
+    os.makedirs(folder, exist_ok=True)
+    lines, failed = [], []
+    sheet = os.path.join(folder, stamp + SNAP_SHEET)
+    try:
+        if book:
+            shutil.copy2(book, sheet)
+        else:
+            export_live(sheet)
+        same = keep_if_changed(sheet)
+        lines.append(f"sheet backup: unchanged since {same[:19]}, not kept" if same else
+                     f"sheet backup: {os.path.getsize(sheet) / 1e6:.1f} MB, {os.path.basename(sheet)}")
+    except (Exception, SystemExit) as e:  # export_live stops with a message
+        failed.append(f"sheet backup failed ({type(e).__name__}): no copy of the sheet was kept this time")
+        if isinstance(e, SystemExit) and e.code:
+            lines.append(f"sheet backup failed: {e.code}")
+    path = os.path.join(folder, stamp + SNAP_SEATABLE)
+    n, note = seatable_snapshot(path)
+    if n:
+        same = keep_if_changed(path)
+        lines.append(f"SeaTable copy: unchanged since {same[:19]}, not kept" if same else note)
+    else:
+        failed.append(note)
+    return lines + failed, failed
 
 
 def seatable_cells(c, t):
@@ -1802,7 +1901,8 @@ def serve(a):
             p = subprocess.run(["git", "-C", repo, "pull", "--ff-only"], capture_output=True, text=True)
             log("code: " + ((p.stdout or p.stderr).strip().splitlines() or ["?"])[-1])
         what = "manual check" if manual else "check"
-        cmd = me + source + (["--all"] if manual else (["--post"] if a.post else []))
+        cmd = me + source + (["--all"] if manual else (["--post"] if a.post else [])) \
+            + ([] if a.snapshot else ["--no-snapshot"])
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=3 * 3600, env=child_env())
         except subprocess.TimeoutExpired:
@@ -1813,6 +1913,24 @@ def serve(a):
                 log("  " + ln)
         log(f"{what}: {'done' if p.returncode == 0 else f'FAILED (exit {p.returncode})'}")
         return p.returncode == 0, p.stdout
+
+    def hour_mark(now):
+        """the last hour mark at the daily check's minute (06:30 -> every hour at :30)"""
+        m = now.replace(minute=mm, second=0, microsecond=0)
+        return m if now >= m else m - datetime.timedelta(hours=1)
+
+    def run_backup():
+        """the hourly backups of the live sheet and of SeaTable (David 2026-12-28: "every hour unless the 'current'
+        backup is byte identical to the previous backup, in which case it is deleted"), in a fresh subprocess like the
+        check (--backup-now); a failure is logged and the next hour tries again"""
+        try:
+            p = subprocess.run(me + ["--backup-now"], capture_output=True, text=True, timeout=1800, env=child_env())
+        except subprocess.TimeoutExpired:
+            return log("backup: no result after 30 min, stopped")
+        for ln in (p.stdout + p.stderr).splitlines():
+            if ln.strip() and not re.search(r"it/s\]|s/it\]", ln):
+                log("  " + ln)
+        log(f"backup: {'done' if p.returncode == 0 else f'FAILED (exit {p.returncode})'}")
 
     ctx = threading.local()  # who asked what, per listener thread: for the owner's copy
 
@@ -1968,11 +2086,15 @@ def serve(a):
     if a.host:
         host(a.bind, a.port, log)
     waits, attempt, retry_at, beat = [15, 30, 60], 0, None, None
+    hourly = a.snapshot and not a.book  # backups of the live sheet and SeaTable every hour, at the check's minute
+    backed = hour_mark(now)  # the first one comes at the next hour mark
     log(f"faab-ol-bot serving: the check runs every day at {a.at} UTC ("
         + (("posts to the channel" if settings()["channel"] else "posts to the owner only ('channel' switch off)")
            + f"; 'report' switch {settings()['report']}"
            if a.post else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
-        + ("; then the time-spent page" if a.activity else "") + f"); log {log_path}; stop with Ctrl+C")
+        + ("; then the time-spent page" if a.activity else "")
+        + (f"; backups of the sheet and SeaTable every hour at :{mm:02d}, kept when changed" if hourly else "")
+        + f"); log {log_path}; stop with Ctrl+C")
     if os.path.isdir(OLD_OUT) and not os.path.exists(state_path()):
         log(f"NOTE: the bot's data now lives in {OUT}; {OLD_OUT} still holds the old data: stop the bot and move it "
             f"(mv {OLD_OUT} {OUT}; see the guide, 'Where the bot keeps things')")
@@ -2000,6 +2122,11 @@ def serve(a):
                     attempt += 1
                     log(f"retry {attempt} of {len(waits)} at {retry_at:%H:%M} UTC")
                 a.run_now = False
+                if ok:
+                    backed = hour_mark(utcnow())  # the check took this hour's backups itself, under its stamp
+            if hourly and hour_mark(utcnow()) != backed:
+                backed = hour_mark(utcnow())
+                run_backup()
             if beat is None or now - beat >= datetime.timedelta(hours=6):
                 log(f"alive; next check {next_check(now):%Y-%m-%d %H:%M} UTC")
                 beat = now
@@ -2020,10 +2147,13 @@ def main():
     ap.add_argument("--all", action="store_true", help="(no effect since 2026-12-05: every open issue is always listed)")
     ap.add_argument("--no-state", action="store_true", help="neither read nor update the state file")
     ap.add_argument("--snapshot", action=argparse.BooleanOptionalAction, default=True,
-                    help="keep a dated copy of the live sheet and of SeaTable's aedes_main table from each daily "
-                    "check in snapshots/ (default on)")
-    ap.add_argument("--seatable-now", action="store_true", help="take one copy of SeaTable's aedes_main table into "
-                    "snapshots/ now and stop (read-only; nothing is posted)")
+                    help="keep dated backups of the live sheet and of SeaTable's aedes_main table in snapshots/: "
+                    "from each daily check and, with --serve, every hour; one that holds the same as the last one "
+                    "kept is deleted (default on)")
+    ap.add_argument("--backup-now", action="store_true", help="take the two backups (sheet and SeaTable) into "
+                    "snapshots/ now, by the same rule as the hourly ones, and stop (read-only; nothing is posted)")
+    ap.add_argument("--seatable-backup-now", action="store_true", help="take one copy of SeaTable's aedes_main table "
+                    "into snapshots/ now, kept whatever it holds, and stop (read-only; nothing is posted)")
     ap.add_argument("--max-lines", type=int, default=40, help="issues listed per check")
     ap.add_argument("--serve", action="store_true", help="stay running and check every day at --at UTC")
     ap.add_argument("--at", default="06:30", help="daily check time, UTC HH:MM (with --serve)")
@@ -2046,12 +2176,15 @@ def main():
     if a.activity_now:
         os.makedirs(OUT, exist_ok=True)
         return None if run_activity(site=a.site) else sys.exit(1)
-    if a.seatable_now:
+    if a.seatable_backup_now:
         os.makedirs(os.path.join(OUT, "snapshots"), exist_ok=True)
-        n_st, st_note = seatable_snapshot(os.path.join(OUT, "snapshots",
-                                                       f"{utc_stamp()}_SeaTable_aedes_main_BotSnapshot.tsv.gz"))
+        n_st, st_note = seatable_snapshot(os.path.join(OUT, "snapshots", utc_stamp() + SNAP_SEATABLE))
         print(st_note + (f"\nin {os.path.join(OUT, 'snapshots')}" if n_st else ""))
         return None if n_st else sys.exit(1)
+    if a.backup_now:  # the hourly backup of --serve runs this in a subprocess
+        lines, failed = backup(utc_stamp())
+        print("\n".join(lines) + f"\nin {os.path.join(OUT, 'snapshots')}")
+        return sys.exit(1) if failed else None
     if a.cell:
         if not (a.book or a.live) or not CELL_ID.fullmatch(a.cell):
             ap.error("--cell needs an 18-digit root id and --book BACKUP.xlsx or --live")
@@ -2097,14 +2230,12 @@ def main():
               + f", from {quiet[3]}: the check runs, nothing is posted")
         a.post = False
     notes = []
-    if keep and a.snapshot:  # a dated copy of the live sheet every day (David 2026-12-18): backups + history (~1 MB)
-        os.makedirs(os.path.join(OUT, "snapshots"), exist_ok=True)
-        shutil.copy2(book, os.path.join(OUT, "snapshots", f"{stamp}_FAAB_OpticLobeTargets_BotSnapshot.xlsx"))
-        # and of SeaTable (David 2026-12-28), next to it, under the same stamp; a failed copy is named in the report
-        n_st, st_note = seatable_snapshot(os.path.join(OUT, "snapshots", f"{stamp}_SeaTable_aedes_main_BotSnapshot.tsv.gz"))
-        print(st_note, flush=True)
-        if not n_st:
-            notes.append(st_note)
+    if keep and a.snapshot:  # dated backups of the workbook just checked (David 2026-12-18) and of SeaTable (David
+        # 2026-12-28) under the check's stamp, each kept unless it holds the same as the last one kept (the hourly
+        # backups of --serve follow the same rule); a backup that fails is named in the report
+        lines, failed = backup(stamp, book)
+        print("\n".join(lines), flush=True)
+        notes.extend(failed)
     rows = scan(openpyxl.load_workbook(book))
     print(f"{len(rows)} rows with a root id in {len({x['tab'] for x in rows})} tabs; checking", flush=True)
     off = checks_off()
