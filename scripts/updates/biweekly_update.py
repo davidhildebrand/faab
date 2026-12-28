@@ -27,8 +27,10 @@ CAVE users by the roster's initials.
         -> figures/updates/<stamp>_biweekly_metrics.json, _scenes.json (cells per picture), _state.tsv (cell, status:
            the baseline of the next run)
   edits METRICS.json
-        'completeness' per person = merge and split edits in the window that are NOT twig capture (twig capture = a
-        machine-paced run: >= TWIG_RUN merges by one person, each within TWIG_GAP s of the one before). CAVE
+        'completeness' per person = merge and split edits in the window that are NOT twig capture. Twig capture =
+        an edit whose operation id the CAVE table twig_capture_decisions lists (op=... in tag2; since 2026-12-27;
+        one table query); only if that table cannot be read, the older guess: a
+        machine-paced run (>= TWIG_RUN merges by one person, each within TWIG_GAP s) on a cell of the TwigSub list. CAVE
         read-only: creation times of the tracked roots (2,000 per call), then the change log of every root made in
         the window (10 roots per call, 5 s apart, kept in figures/updates/biweekly_ops.parquet). Adds 'edits' to the
         metrics file, with 'ranking': everyone on the roster by edits made by hand (edits, merges, splits, cells).
@@ -73,6 +75,7 @@ TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "LMCs", "T4T5s"
 ID = re.compile(r"\d{18}")
 MAX_CELLS = 110          # what the 4 GB graphics card of David's Mac loads in full (memory: ~115)
 TWIG_RUN, TWIG_GAP = 8, 3.0
+TWIG_WINDOW = 120.0      # s: a merge this close to an accepted twig capture decision on the same cell is twig capture
 OKABE = {"blue": "#0072B2", "sky": "#56B4E9", "green": "#009E73", "orange": "#E69F00", "vermilion": "#D55E00", "purple": "#CC79A7",
          "yellow": "#F0E442", "grey": "#999999"}
 GROUPS = ["Mi-like", "Tm-like", "lamina cells", "T4 / T5", "photoreceptors", "other typed", "unknown", "not yet tracked"]
@@ -421,6 +424,57 @@ def cmd_metrics(a):
     print("written", out)
 
 
+def twig_by_record(c, W):
+    """per edit of W: is it a twig capture edit by the record? The CAVE table twig_capture_decisions writes op=<operation
+    id> into tag2 of every executed decision, so an edit is twig capture exactly when its operation id is listed there.
+    Read-only, ONE table query. (2026-12-27, window 12-11 to 12-25: 1,619 edits by id = 1,618 merges + 1 split; the
+    older rule below, an accepted decision on the same cell within 2 minutes, had given 1,619 merges.) Falls back to
+    that rule when the table carries no operation ids."""
+    D = c.materialize.query_table("twig_capture_decisions", limit=500000)
+    ops = set(D.tag2.astype(str).str.extract(r"op=(\d+)")[0].dropna().astype("int64"))
+    if not ops:
+        return twig_by_record_window(c, W, D=D)
+    return W.operation_id.astype("int64").isin(ops).to_numpy()
+
+
+def twig_by_record_window(c, W, window_s=TWIG_WINDOW, D=None):
+    """per edit of W (root, when, is_merge): is it a twig capture merge by the record? = a merge with an accepted
+    decision (tag 'merge') of the CAVE table twig_capture_decisions on the same cell (today's roots) within window_s
+    seconds. Read-only: one table query, one get_roots for the decisions' points, is_latest_roots for the cells,
+    get_latest_roots for the edited ones (15 s apart)."""
+    if D is None:
+        D = c.materialize.query_table("twig_capture_decisions", limit=500000)
+    D = D[D.tag.astype(str) == "merge"]
+    when = pd.to_datetime(D.created, utc=True).astype("int64").to_numpy()
+    time.sleep(5)
+    roots = sorted({int(r) for r in W.root})
+    ok = np.asarray(c.chunkedgraph.is_latest_roots(roots)).astype(bool)
+    now = {}
+    for r, f in zip(roots, ok):
+        if f:
+            now[r] = (r,)
+        else:
+            time.sleep(15)
+            now[r] = tuple(int(x) for x in np.atleast_1d(c.chunkedgraph.get_latest_roots(r)))
+    time.sleep(15)
+    cell = np.asarray(c.chunkedgraph.get_roots(D.pt_supervoxel_id.astype(np.int64).to_numpy())).astype(np.int64)
+    by = {k: np.sort(when[cell == k]) for k in np.unique(cell)}
+    out = np.zeros(len(W), bool)
+    for i, (r, t, m) in enumerate(zip(W.root, W.when.astype("int64").to_numpy(), W.is_merge)):
+        if not m:
+            continue
+        for k in now[int(r)]:
+            a_ = by.get(k)
+            if a_ is None:
+                continue
+            j = np.searchsorted(a_, t)
+            near = min(abs(a_[j - 1] - t) if j > 0 else np.inf, abs(a_[j] - t) if j < len(a_) else np.inf)
+            if near <= window_s * 1e9:
+                out[i] = True
+                break
+    return out
+
+
 def cmd_edits(a):
     """merge / split edits in the window that are not twig capture, per person (CAVE read-only)"""
     from faab.clients.cave import client as cave_client
@@ -480,6 +534,17 @@ def cmd_edits(a):
         listed = {s(v) for row in wb["TwigSub"].iter_rows(min_col=1, max_col=2, values_only=True) for v in row if ID.fullmatch(s(v))}
         W["twig"] = W.twig & W.root.isin(listed)
         print(f"twig capture run list: {len(listed)} ids; paced runs on other cells count as edits by hand")
+    # 2026-12-27: the record itself decides where it can be read. The CAVE table twig_capture_decisions has one row
+    # per human decision on a candidate twig (tag 'merge' = accepted). First window checked that way (12-11 to
+    # 12-25): 1,619 merges have an accepted decision on the same cell within 2 minutes; the pacing rule had found
+    # 706 (657 of them right), and NONE of the 1,286 paced merges on cells off the list has one (fast hand merging).
+    rule, paced = "paced", int(W.twig.sum())
+    try:
+        W["twig"] = twig_by_record(c, W)
+        rule = "record"
+        print(f"twig capture by the decisions record: {int(W.twig.sum())} merges (the pacing rule gave {paced})")
+    except Exception as e:  # the table could not be read: the pacing rule stays
+        print(f"twig capture decisions not read ({str(e)[:100]}): the pacing rule stays ({paced} merges)")
     names = pd.read_csv(sorted(glob.glob(fig("*_cave_user_names.csv")))[-1], dtype=str).fillna("")
     idc = next(k for k in names.columns if k.lower() in ("id", "user_id", "user"))
     nmc = next(k for k in names.columns if "name" in k.lower())
@@ -496,7 +561,7 @@ def cmd_edits(a):
     per["manual_cells"] = W[~W.twig].groupby("user_id").root.nunique().reindex(per.index).fillna(0).astype(int)
     team = per[per.who != ""].sort_values("manual", ascending=False)
     rest = per[(per.who == "") & (per.manual > 0)]
-    M["edits"] = dict(cells_edited=len(edited), edits=int(len(W)), manual=int((~W.twig).sum()), twig_capture=int(W.twig.sum()),
+    M["edits"] = dict(cells_edited=len(edited), edits=int(len(W)), manual=int((~W.twig).sum()), twig_capture=int(W.twig.sum()), twig_rule=rule,
                       people=int((per.manual > 0).sum()), people_on_roster=int(len(team)),
                       top=[(r.who, int(r.manual)) for r in team.head(5).itertuples()],
                       # everyone on the roster by edits made by hand (David 2026-12-25: "a table at the end for user
@@ -803,7 +868,9 @@ def cmd_deck(a):
         tabs = "".join(f'<div class="half">\n<table>{head}{"".join(part)}</table>\n</div>\n' for part in (rows_[:half], rows_[half:]) if part)
         S["edits"] = (f'<section id="edits">\n<h2>Edits by hand, by person</h2>\n<div class="cols">\n{tabs}</div>\n'
                       f'<p class="small">Merges and splits on tracked cells in these two weeks: {E["manual"]:,} in all. Left out: {E["twig_capture"]:,} twig capture '
-                      f'merges (machine-paced runs of {TWIG_RUN} or more merges on a cell of the twig capture list). Cells: cells edited by hand.</p>\n</section>')
+                      + ("edits (the edits recorded as made by twig capture)." if E.get("twig_rule") == "record" else
+                         f"merges (machine-paced runs of {TWIG_RUN} or more merges on a cell of the twig capture list).")
+                      + ' Cells: cells edited by hand.</p>\n</section>')
     os.makedirs(os.path.join(a.out, "project", "slides"), exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     index = {"v": 5, "createdOnFiles": {"v": 1, "at": now}, "lists": "css", "format": {"v": 1, "shared": ["project/deck.css"]},

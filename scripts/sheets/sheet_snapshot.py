@@ -20,6 +20,7 @@ Prints the file, its size, and the rows with a root id per tab."""
 import argparse
 import collections
 import os
+import re
 import subprocess
 import sys
 
@@ -36,6 +37,11 @@ NAME = "FAAB_OpticLobeTargets_Backup.xlsx"
 def tab_rows(path):
     wb = openpyxl.load_workbook(path, read_only=False)
     n = collections.Counter(x["tab"] for x in B.scan(wb))
+    for ws in wb.worksheets:  # tabs without the usual header (TwigSub: ids in the first two columns): count id rows
+        if not n.get(ws.title):
+            k = sum(1 for r in ws.iter_rows(max_col=2, values_only=True) if any(v is not None and re.fullmatch(r"\d{18}", str(v).strip()) for v in r))
+            if k:
+                n[ws.title] = k
     return wb.sheetnames, n
 
 
