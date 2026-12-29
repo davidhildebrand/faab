@@ -72,8 +72,8 @@ next to the code, ~/faab-ol-bot/state on the Ubuntu machine (FAAB_OL_BOT_HOME ov
 last_run.txt, serve.log + logs/, reports/, activity/, cache/, in_progress.json (stale_in_progress), and snapshots/
 (dated backups: the live sheet, <stamp>_FAAB_OpticLobeTargets_BotSnapshot.xlsx, ~1.3 MB, David 2026-12-18; and since
 2026-12-28 SeaTable's whole aedes_main table under the same stamp, <stamp>_SeaTable_aedes_main_BotSnapshot.tsv.gz,
-~1.8 MB, with SeaTable's row ids. Taken by every daily check and, with --serve, every hour at the check's minute
-(David 2026-12-28: "every hour unless the 'current' backup is byte identical to the previous backup, in which case it
+~1.8 MB, with SeaTable's row ids. Taken by every daily check and, with --serve, every hour on the hour
+(since 2026-12-29; before that at the check's minute, :30. David 2026-12-28: "every hour unless the 'current' backup is byte identical to the previous backup, in which case it
 is deleted"): a new backup that holds the same as the last one kept is deleted (keep_if_changed: the same bytes for
 SeaTable; for the sheet the same cells, formatting, links, and notes, because Google's export of an unchanged sheet
 is never the same bytes twice). Kept ones are never deleted. --no-snapshot turns all of it off; --backup-now takes
@@ -1938,9 +1938,9 @@ def serve(a):
         return p.returncode == 0, p.stdout
 
     def hour_mark(now):
-        """the last hour mark at the daily check's minute (06:30 -> every hour at :30)"""
-        m = now.replace(minute=mm, second=0, microsecond=0)
-        return m if now >= m else m - datetime.timedelta(hours=1)
+        """the last full hour (David 2026-12-29: "make the bot backups happen on the hour"; until then they ran at
+        the daily check's minute, :30). The daily check still takes its own pair under its stamp (06:30)"""
+        return now.replace(minute=0, second=0, microsecond=0)
 
     def run_backup():
         """the hourly backups of the live sheet and of SeaTable (David 2026-12-28: "every hour unless the 'current'
@@ -2109,14 +2109,14 @@ def serve(a):
     if a.host:
         host(a.bind, a.port, log)
     waits, attempt, retry_at, beat = [15, 30, 60], 0, None, None
-    hourly = a.snapshot and not a.book  # backups of the live sheet and SeaTable every hour, at the check's minute
+    hourly = a.snapshot and not a.book  # backups of the live sheet and SeaTable every hour, on the hour
     backed = hour_mark(now)  # the first one comes at the next hour mark
     log(f"faab-ol-bot serving: the check runs every day at {a.at} UTC ("
         + (("posts to the channel" if settings()["channel"] else "posts to the owner only ('channel' switch off)")
            + f"; 'report' switch {settings()['report']}"
            if a.post else "dry runs: nothing is posted") + ("; pulls the code first" if a.pull else "")
         + ("; then the time-spent page" if a.activity else "")
-        + (f"; backups of the sheet and SeaTable every hour at :{mm:02d}, kept when changed" if hourly else "")
+        + ("; backups of the sheet and SeaTable every hour on the hour, kept when changed" if hourly else "")
         + f"); log {log_path}; stop with Ctrl+C")
     if os.path.isdir(OLD_OUT) and not os.path.exists(state_path()):
         log(f"NOTE: the bot's data now lives in {OUT}; {OLD_OUT} still holds the old data: stop the bot and move it "
