@@ -4,15 +4,23 @@ David 2026-12-22: "focus proofreading on T4T5-2 NEW [rows] ... fit in the same P
 the rows in a specific color"; 2026-12-29: "The top 100 of the T4T5-1 should be pink and pink status NEW. For T4T5-2,
 use the moving pink targets to pick the top 100 at a given time."
 
-  T4T5-1 block   the TOP rows whose status is NEW, ranked by nsyn_out (the row's synapses onto ALL T4T5 targets,
-                 weaker contacts too; recounted by every update, so no query here)
-  T4T5-2 block   the TOP rows whose status is NEW (main block; its LOW PRIORITY twin is not marked), ranked by their
-                 synapses onto the PINK T4T5-1 cells: the sum of the row's listed contacts (T4T5-1_root_id / nsyn,
-                 contacts of >= 3) with those cells. Ties, and places left when fewer rows reach a pink cell, go by
-                 nsyn_out (synapses onto all T4T5-1 cells). As pink T4T5-1 rows leave NEW, the next ones turn pink and
-                 the T4T5-2 marks follow them.
+  T4T5-1 block   the FIRST rows whose status is NEW, in sheet order (David 2026-12-29, the same day: "switch pink to
+                 the first 100 NEW rows in sheet order"). The update orders the block by photoreceptor-path rows first,
+                 then listed distance from the PR group 1 axis, then nsyn_out, so the marks agree with the order and
+                 people can work from the top down. Before that the top rows by nsyn_out alone were marked, which
+                 left NEW path rows at the top of the block unmarked
+  T4T5-2 block   the FIRST rows in sheet order whose status is NEW (main block; its LOW PRIORITY twin is not marked)
+                 and that list a contact (T4T5-1_root_id / nsyn, contacts of >= 3) onto a PINK T4T5-1 cell (David
+                 2026-12-29: "Switch T4T5-2 pink to the first 100 in sheet order"; until then the rows with the most
+                 synapses onto the pink cells were marked, scattered through the block). Places left when fewer rows
+                 reach a pink cell go to the next NEW rows in sheet order. As pink T4T5-1 rows leave NEW, the next
+                 ones turn pink and the T4T5-2 marks follow them.
 Pink on any other status cell of the tab is cleared (a row that left NEW, or fell out of the top), so the marks follow
 the sheet at every update (the last step of update_book.py).
+
+  T4T5 block     (the targets) a row whose status is NEW is light purple in column A and its status cell (FFD9D2E9,
+                 Google's 'light purple 3'; David 2026-12-29: "Make the NEW targets that are T4/T5 as purple"); a
+                 target whose status is anything else loses the purple. Column A stays light blue where it is.
 Run on the update's full workbook (tmp/<stamp>_..._full.xlsx). Writes tmp/<stamp>_priority_full.xlsx, the tab alone to
 figures/sheets/<stamp>_FAABopticlobetargets-PRg1toT4T5.xlsx, and figures/sheets/<stamp>_t4t5_priority.tsv (the marked
 rows of both blocks).
@@ -30,11 +38,17 @@ from faab.partners.sheet import cell_text as s, utc_stamp
 
 TAB = "PRg1toT4T5"
 PINK = "FFF0D5E6"
+PURPLE = "FFD9D2E9"  # Google's 'light purple 3': the NEW targets
+BLUE = "FFCCE8F8"    # column A's photoreceptor-path / first-target mark
 ID = re.compile(r"\d{15,}")
 
 
+def fill_of(c):
+    return c.fill.fgColor.rgb if c.fill is not None and c.fill.fill_type == "solid" else None
+
+
 def is_pink(c):
-    return c.fill is not None and c.fill.fill_type == "solid" and c.fill.fgColor.rgb == PINK
+    return fill_of(c) == PINK
 
 
 def ints(t):
@@ -49,7 +63,7 @@ def main():
     a = ap.parse_args()
     wb = openpyxl.load_workbook(a.book)
     ws = wb[TAB]
-    hdr, low, rows, status_cells, last_text = None, False, [], [], ""
+    hdr, low, rows, status_cells, last_text, targets = None, False, [], [], "", []
     for r in range(1, ws.max_row + 1):
         vals = [s(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]
         if "root_id_curr" in vals and "status" in vals:
@@ -62,6 +76,8 @@ def main():
             continue
         status_cells.append((r, hdr["status"]))
         hop = vals[hdr["hop"] - 1] if "hop" in hdr else ""
+        if hop == "PR+3":
+            targets.append((r, hdr["status"], vals[hdr["status"] - 1].strip().upper() == "NEW"))
         if low or hop not in ("T4T5-1", "T4T5-2") or vals[hdr["status"] - 1].strip().upper() != "NEW":
             continue
         fed = ID.findall(vals[hdr["T4T5-1_root_id"] - 1]) if "T4T5-1_root_id" in hdr else []
@@ -69,12 +85,13 @@ def main():
                          nsyn_out=(ints(vals[hdr["nsyn_out"] - 1]) or [0])[0], fed=fed,
                          ns=ints(vals[hdr["nsyn"] - 1]) if fed else [], was_pink=is_pink(ws.cell(r, hdr["status"]))))
     R = pd.DataFrame(rows)
-    R1 = R[R.block == "T4T5-1"].sort_values(["nsyn_out", "row"], ascending=[False, True])
+    R1 = R[R.block == "T4T5-1"].sort_values("row")  # sheet order = the update's priority order
     top1 = R1.head(a.top)
     pink1 = set(top1.root)
     R2 = R[R.block == "T4T5-2"].copy()
     R2["onto_pink"] = [sum(n for f, n in zip(x.fed, x.ns) if f in pink1) for x in R2.itertuples()]
-    R2 = R2.sort_values(["onto_pink", "nsyn_out", "row"], ascending=[False, False, True])
+    # sheet order, rows with a listed contact onto a pink T4T5-1 cell first; places left over go to the next NEW rows
+    R2 = R2.assign(no_pink=R2.onto_pink == 0).sort_values(["no_pink", "row"])
     top2 = R2.head(a.top)
     keep = set(zip(top1.row, top1.col)) | set(zip(top2.row, top2.col))
     added = cleared = 0
@@ -86,15 +103,29 @@ def main():
         elif is_pink(cell):
             cell.fill, cleared = PatternFill(fill_type=None), cleared + 1
     if len(top1):
-        print(f"{TAB} T4T5-1 block: {len(R1)} NEW rows; top {len(top1)} by nsyn_out pink (nsyn_out {int(top1.nsyn_out.min())}-"
-              f"{int(top1.nsyn_out.max())}; {top1.nsyn_out.sum() / max(R1.nsyn_out.sum(), 1):.0%} of the NEW rows' synapses "
-              f"onto the targets); {int(top1.was_pink.sum())} were pink already")
+        print(f"{TAB} T4T5-1 block: {len(R1)} NEW rows; the first {len(top1)} in sheet order pink (sheet rows "
+              f"{int(top1.row.min())}-{int(top1.row.max())}; nsyn_out {int(top1.nsyn_out.min())}-{int(top1.nsyn_out.max())}; "
+              f"{top1.nsyn_out.sum() / max(R1.nsyn_out.sum(), 1):.0%} of the NEW rows' synapses onto the targets); "
+              f"{int(top1.was_pink.sum())} were pink already")
     if len(top2):
         print(f"{TAB} T4T5-2 block: {len(R2)} NEW rows, {int((R2.onto_pink > 0).sum())} with a listed contact onto a pink "
-              f"T4T5-1 cell; top {len(top2)} pink (synapses onto pink T4T5-1 cells {int(top2.onto_pink.min())}-"
-              f"{int(top2.onto_pink.max())}); {int(top2.was_pink.sum())} were pink already; sheet rows "
-              f"{int(top2.row.min())}-{int(top2.row.max())}")
+              f"T4T5-1 cell; the first {len(top2)} of those in sheet order pink (sheet rows {int(top2.row.min())}-"
+              f"{int(top2.row.max())}; synapses onto pink T4T5-1 cells {int(top2.onto_pink.min())}-"
+              f"{int(top2.onto_pink.max())}; {int((top2.onto_pink == 0).sum())} without such a contact); "
+              f"{int(top2.was_pink.sum())} were pink already")
     print(f"status cells made pink {added}, pink cleared {cleared}")
+    # the targets: purple follows the status NEW
+    p_set = p_clear = 0
+    for r, c, is_new in targets:
+        for col in (1, c):
+            cell = ws.cell(r, col)
+            now = fill_of(cell)
+            if is_new and now != PURPLE and not (col == 1 and now == BLUE):
+                cell.fill, p_set = PatternFill("solid", fgColor=PURPLE), p_set + 1
+            elif not is_new and now == PURPLE:
+                cell.fill, p_clear = PatternFill(fill_type=None), p_clear + 1
+    print(f"{TAB} T4T5 block: {len(targets)} targets, {sum(1 for t in targets if t[2])} with status NEW (purple); "
+          f"cells made purple {p_set}, purple cleared {p_clear}")
     if a.dry_run:
         return
     stamp = utc_stamp()

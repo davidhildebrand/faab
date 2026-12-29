@@ -27,7 +27,7 @@ Usage: update_book.py BACKUP.xlsx [--edits E.json] [--add-inputs | --add-in2] [-
        [--t4t5-block-top] [--home-sort T4T5s ... [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
 Since 2026-12-29 (David: "rebuild the PR+3 targets from the census"; "Going forward, let's use full sets"): the
 membership step runs with --census-targets (every T4T5s cell with a PR group 1 path is a target; the T4T5 block sorted
-by distance) and --t4t5-2-max-cols 5 (new T4T5-2 rows only within 5 columns of the PR group 1 column), and runs a
+by distance) and --t4t5-2-max-um 20 (new T4T5-2 rows only within 20 um of the PR group 1 axis), and runs a
 second time when T4T5-1 gained rows (T4T5-2's seeds are the T4T5-1 rows); the T4/T5 sort writes each block's
 'inclusion criteria: ...' row and the T4T5s tab's (A2); scripts/sheets/t4t5_priority.py is the last step (pale pink
 status cells of the top NEW T4T5-2 rows; its PRg1toT4T5 export replaces the sync's). --new-fill AARRGGBB marks the rows
@@ -102,10 +102,11 @@ def main():
     ap.add_argument("--new-fill", default="", metavar="AARRGGBB",
                     help="fill column A and the status cell of the rows this update adds to PRg1toT4T5 (membership and "
                          "the T4/T5 sort; one-off highlight)")
-    ap.add_argument("--t4t5-2-max-cols", type=float, default=5.0,
-                    help="membership_check.py: cells farther than this many columns from the PR group 1 column are not "
-                         "ADDED to T4T5-2 (rows the block has stay); the block's rules row names the limit. 5 columns "
-                         "is David's choice of 2026-12-29 (of 4 / 5 / 6 / none)")
+    ap.add_argument("--t4t5-2-max-um", type=float, default=20.0,
+                    help="membership_check.py: cells farther than this many um from the PR group 1 axis are not ADDED "
+                         "to T4T5-2 (rows the block has stay); the block's inclusion criteria row names the limit. "
+                         "David chose 5 columns on 2026-12-29 (of 4 / 5 / 6 / none), then 20 um (of 25 / 20 / 15) "
+                         "when the sheet's distances went to um that night")
     ap.add_argument("--no-priority", action="store_true",
                     help="skip scripts/sheets/t4t5_priority.py (the pale pink status cells of the top NEW T4T5-2 rows)")
     ap.add_argument("--hold-status", action=argparse.BooleanOptionalAction, default=True,
@@ -128,7 +129,7 @@ def main():
         m_args = ((["--census-targets"] if a.census_targets else [])
                   + (["--hold-target-inputs"] if a.hold_target_inputs else [])
                   + (["--new-fill", a.new_fill] if a.new_fill else [])
-                  + (["--t4t5-2-max-cols", str(a.t4t5_2_max_cols)] if a.t4t5_2_max_cols is not None else []))
+                  + (["--t4t5-2-max-um", str(a.t4t5_2_max_um)] if a.t4t5_2_max_um is not None else []))
         out = run("membership", [os.path.join(HERE, "membership_check.py"), book, "--apply"] + m_args, stamp)
         book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
         tabs_m = re.search(r"changed tabs: ?(.*)", out).group(1).split()
@@ -144,7 +145,7 @@ def main():
         out = run("t4t5_sort", [os.path.join(SCRIPTS, "partners", "t4t5_sort.py"), "--book", book]
                   + (["--targets-block-top"] if a.t4t5_block_top else [])
                   + (["--new-fill", a.new_fill] if a.new_fill else [])
-                  + (["--t4t5-2-max-cols", str(a.t4t5_2_max_cols)] if a.t4t5_2_max_cols is not None else []), stamp)
+                  + (["--t4t5-2-max-um", str(a.t4t5_2_max_um)] if a.t4t5_2_max_um is not None else []), stamp)
         book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
         # the sort marks PR groups too; keep the tabs earlier steps (membership) changed
         # T4T5s too since 2026-12-29: the sort keeps its inclusion criteria line (the sync skips a tab that is unchanged)

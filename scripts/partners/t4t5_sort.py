@@ -45,6 +45,14 @@ added cells; synapse snapshot caught up to now). Writes tmp/<stamp>_t4t5_sort_fu
 figures/t4t5/<stamp>_t4t5_home_column_lines.json (the lines, faab.partners.home_column; read by home_column_sort.py).
 Since 2026-11-25 the LA / LO / LOP line directions come from their layers (HC.refine: photoreceptor sites in LA, T5
 dendrite sites in LO, T4/T5 terminal sites in LOP, from the PRs and T4T5s tabs), the mesh rule only as the fallback.
+SINCE 2026-12-29 DISTANCES ARE IN UM, NOT COLUMNS (David: "we don't have a good column measurement yet, so we may as
+well not pretend to"; "Round the distance to 25 um. Still rank larger synapse numbers higher"): a synapse's distance =
+its perpendicular distance from its neuropil's line in um; the sheet lists a cell's median to the nearest 25 um
+(header HC.DIST_UM; the old 'columns apart' header is renamed). Row order inside the T4T5-1 / T4T5-2 blocks: path
+rows first, (T4T5-2) putative LMCs, then by listed distance, inside each distance the most synapses first (nsyn_out).
+The T4T5 block (the targets) is ordered here too: by each target's own distance (median over its input and output
+synapses in the four neuropils, as on the T4T5s tab), then by its strongest path connection (nsyn). PR groups on the
+PRs tab are 'near' (light blue) within PRS_NEAR um (20 um = the earlier 4 lamina columns).
 Usage: t4t5_sort.py --book BOOK.xlsx [--tab PRg1toT4T5]"""
 import argparse
 import copy
@@ -75,8 +83,8 @@ TIB = HIB.TIB
 VOX = HC.VOX  # um per voxel
 LABELS = HC.LABELS
 ME_COL_UM = HC.ME_COL_UM
-GROUPS = [(2, "up to 2"), (3, "2-3"), (4, "3-4"), (np.inf, "more than 4")]
-DIST = "distance from PR group 1 column (columns apart)"
+DIST = HC.DIST_UM  # the distance column's header (the old 'columns apart' header is recognized and renamed)
+NO_DIST = 10 ** 6   # sort value of a cell with no synapses in the right optic lobe: last
 IDS = re.compile(r"\d{15,}")
 T4T5_TITLE = "T4T5 (the targets = PR+3, 3 connections downstream of the PRs)"
 KIND_HOP = {"in1": "T4T5-1", "low_in1": "T4T5-1", "in2": "T4T5-2", "low_in2": "T4T5-2"}
@@ -84,14 +92,14 @@ MAIN_OF = {"low_in1": "in1", "low_in2": "in2"}
 COUNTED = {"in1": "T4T5-1", "low_in1": "T4T5-1", "in2": "T4T5-2", "low_in2": "T4T5-2", "hop1": "PR+1", "hop2": "PR+2",
            "low_path": ("PR+1", "PR+2")}
 LMC_PART = re.compile(r"^(putative (L[1-5]|LMC, type unclear) \((annotated|(high|medium|low) confidence)\)|L[1-5] \(confirmed\))$")
-ORDER_TXT = ("order: {lmc}by distance from the PR group 1 column (column '{dist}' far right; groups up to 2, 2-3, 3-4, "
-             "more than 4 columns apart, none in the optic lobe); within each group {old}")
-NOTE_DIST = ("note: distance from PR group 1 column (far-right column, 2026-11-12) = the median distance of the cell's "
-             "synapses onto the next stage (T4T5-1 cells: onto the T4/T5 candidates; T4T5-2 cells: onto the cells "
-             "their row lists) from the line through the PR group 1 path - in the medulla from the PR+1 -> PR+2 synapses "
-             "to the T4/T5 candidates' dendrites, in the lobula, lobula plate and lamina through the path's synapses "
-             "there, across the layers - in columns (medulla 5.5 um, the spacing of neighboring R7 terminals; the other "
-             "neuropils scaled to the same number of columns). Blank = no such synapses in the right optic lobe. "
+ORDER_TXT = ("order: {lmc}by distance from the PR group 1 axis (column '{dist}' far right, to the nearest 25 µm; no "
+             "synapses in the right optic lobe last); within each distance the most synapses first (nsyn_out)")
+NOTE_DIST = ("note: distance from PR group 1 axis (far-right column; in µm since 2026-12-29, to the nearest 25 µm) = "
+             "the median distance of the cell's synapses from the line through the PR group 1 path - in the medulla "
+             "from the PR+1 -> PR+2 synapses to the first targets' dendrites, in the lobula, lobula plate and lamina "
+             "through the path's synapses there, across the layers. T4T5 cells: all their synapses in the right optic "
+             "lobe; T4T5-1 cells: their synapses onto the T4T5 cells; T4T5-2 cells: onto the cells their row lists. "
+             "Blank = no such synapses in the right optic lobe. "
              "'putative L# (... confidence)' notes on T4T5-2 rows = the cell's call on the LMCs tab.")
 ANCHOR = os.path.join(DATA, "prg1_anchor_targets.txt")  # root_id_orig of the target rows that define the home column
 PATH_THR = 3  # synapses per connection, as for PR group 1's paths
@@ -105,12 +113,15 @@ NOTE_PATH = (" Column A light blue = the cell is on a 3-connection path from a p
              "Such cells that no block's own rule lists (they feed a PR+2 cell, a wide-field cell whose inputs are not "
              "followed, or a T4/T5 candidate they did not feed when T4T5-1 was built) are added to T4T5-2 / T4T5-1; "
              "LOW PRIORITY cells on such paths are moved into their main block. The PRs tab marks the PR groups "
-             "whose photoreceptors are on these paths (column B of the group line; light blue = within 4 columns).")
+             "whose photoreceptors are on these paths (column B of the group line; light blue = within 20 µm).")
 TRACKED_OLD = "tracked_in lists those rows."
 TRACKED_NEW = "tracked_in names the cell's other tabs (no row numbers: rows move)."
-PRS_NEAR = 4.0  # columns: PR groups this close (median of their path PRs) are highlighted on the PRs tab
-PRS_BAND = 0.2  # columns either side of PRS_NEAR where a line keeps its current highlight (no flip-flop, 2026-11-29)
-PRS_TXT = "on photoreceptor paths to the {n_t} PRg1toT4T5 T4/T5 candidates: {n} PRs, {d} columns from PR group 1"
+PRS_NEAR = 20.0  # um (= the 4 lamina columns used until 2026-12-29): PR groups this close (median of their path PRs,
+#                  before rounding) are highlighted on the PRs tab
+PRS_BAND = 1.0   # um either side of PRS_NEAR where a line keeps its current highlight (no flip-flop, 2026-11-29)
+PRS_TXT = "on photoreceptor paths to the {n_t} PRg1toT4T5 T4/T5 candidates: {n} PRs, {d} µm from PR group 1"
+# the far-right value home_column_sort.py's renumbering left on each right-side group line, in columns of ONE neuropil
+PR_LINE_COLS = re.compile(r"^(\d+(?:\.\d+)?) columns from PR group 1 \((lamina cartridge center|medulla R7/R8 sites)\)$")
 PRS_RX = re.compile(r"^on photoreceptor paths to the \d+ PRg1toT4T5")
 
 
@@ -129,7 +140,8 @@ T4T5S_CRITERIA = ("a right optic lobe cell with at least half of its output syna
 RULES = {
     "hop3": "a T4/T5 cell of the T4T5s tab (most outputs in the lobula plate; inputs in the medulla = T4, in the lobula "
             "= T5) that a PR group 1 photoreceptor reaches through two other cells (a PR+1 cell, then a PR+2 cell), "
-            "nsyn >= 3 at each of the three connections; rows by distance from the PR group 1 column",
+            "nsyn >= 3 at each of the three connections; rows by distance from the PR group 1 axis, then by the "
+            "strongest path connection (nsyn)",
     "in1": "any cell with nsyn >= 3 onto at least one T4T5 cell (an input of a target), or on a photoreceptor path to "
            "one (column A light blue); PR+1 and PR+2 cells are in their own blocks",
     "in2": "any cell with nsyn >= 3 onto at least one T4T5-1 cell (the wide-field T4T5-1 cells named in the heading are "
@@ -244,11 +256,12 @@ def main():
                          "title it T4T5 (David 2026-12-08); the rows keep hop PR+3")
     ap.add_argument("--new-fill", default="", metavar="AARRGGBB",
                     help="accepted and ignored: the new-row highlight is for new TARGET rows only (membership_check.py)")
-    ap.add_argument("--t4t5-2-max-cols", type=float, default=None,
-                    help="the distance limit membership_check.py uses for new T4T5-2 rows: named in the block's rules row")
+    ap.add_argument("--t4t5-2-max-um", type=float, default=None,
+                    help="the distance limit membership_check.py uses for new T4T5-2 rows: named in the block's "
+                         "inclusion criteria row")
     a = ap.parse_args()
-    limit_txt = (f"; new cells are added only within {a.t4t5_2_max_cols:g} columns of the PR group 1 column"
-                 if a.t4t5_2_max_cols is not None else "")
+    limit_txt = (f"; new cells are added only within {a.t4t5_2_max_um:g} µm of the PR group 1 axis"
+                 if a.t4t5_2_max_um is not None else "")
     stamp = utc_stamp()
     wb = openpyxl.load_workbook(a.book)
     ws = wb[a.tab]
@@ -359,8 +372,19 @@ def main():
     # ---- photoreceptor paths PR -> X -> Y -> target (>= PATH_THR each), from every PR on the PRs tab
     PR = set(now(pr_grp))
     T_now = set(now(path_ids["hop3"]))
-    e_pr = snap.edges(pre=sorted(PR), when="now", client=c, min_syn=PATH_THR)
-    e_pr = e_pr[~e_pr.post.isin(list(PR))]
+    # photoreceptors end in the lamina or the medulla. A PRs-tab cell's output synapses in the lobula / lobula plate
+    # come from a merge with another cell and are NOT counted as photoreceptor output (2026-12-29: a group 68
+    # candidate, 648518347622087937, had 421 of its 1,077 outputs in the lobula and made 29 false path links; one
+    # put a T5-like cell on a 'photoreceptor path')
+    pr_out = syn(sorted(pr_grp), None)
+    far = pr_out["np"].isin(["LO_R", "LOP_R"])
+    if far.any():
+        nf = pr_out[far].groupby("pre_root").size().sort_values(ascending=False)
+        print(f"PRs-tab cells with output synapses in the lobula / lobula plate (merged with another cell? not counted "
+              f"for photoreceptor paths): {', '.join(f'{int(k)} ({int(n)} synapses there)' for k, n in nf.items())}", flush=True)
+    e_pr = (pr_out[~far].groupby(["pre_root", "post_root"]).size().rename("n").reset_index()
+            .rename(columns={"pre_root": "pre", "post_root": "post"}))
+    e_pr = e_pr[(e_pr.n >= PATH_THR) & ~e_pr.post.isin(list(PR))]
     pr_fed = set(e_pr.post)
     te_all = tin.groupby(["pre_root", "post_root"]).size().rename("n").reset_index()
     te = te_all[te_all.n >= PATH_THR]
@@ -413,14 +437,37 @@ def main():
                                      "target_inputs": len(tin), "target_outputs": len(tout)}, directions=line_rep)
     print(f"home-column lines saved: {lines_json}", flush=True)
 
-    def dist_cols(df):
-        return HC.dist_cols(df, lines, col_um)
+    def dist_cols(df):  # (the name is from the columns era: distances are in um since 2026-12-29)
+        return HC.dist_um(df, lines)
 
     p1 = p1.assign(d=dist_cols(p1))
     p2 = p2.assign(d=dist_cols(p2))
     med_d = lambda v: float(np.median(v.dropna())) if len(v.dropna()) else np.nan
-    grp_i = lambda d: next((i for i, (hi, _) in enumerate(GROUPS) if d <= hi), len(GROUPS))
-    grp_name = lambda i: GROUPS[i][1] if i < len(GROUPS) else "none in the optic lobe"
+    # a row's distance group = its distance as listed (the nearest 25 um); no synapses in the right optic lobe: last
+    grp_i = lambda d: HC.round_um(d) if d == d else NO_DIST
+    grp_name = lambda i: f"{i} um" if i != NO_DIST else "none in the optic lobe"
+    first_int = lambda t: int(re.findall(r"\d+", t)[0]) if re.findall(r"\d+", t) else 0
+
+    # ---- the targets' own distances (as on the T4T5s tab: the median over a cell's input and output synapses in the
+    # four neuropils) and their strongest path connection: the T4T5 block's order
+    ts = pd.concat([tin.assign(cell=tin.post_root), tout.assign(cell=tout.pre_root)])
+    ts = ts[ts.np.isin(LABELS)]
+    t_med = ts.assign(d=dist_cols(ts)).groupby("cell").d.median().to_dict()
+    hop3_rows = []
+    for b in blocks:
+        if b["kind"] != "hop3":
+            continue
+        cols3 = hdr_of[id(b)][1]
+        for r in range(data0(b), b["last"] + 1):
+            root = root_at(b, r)
+            if not IDS.fullmatch(root) or s(ws.cell(r, 1).value) != "PR+3":
+                continue
+            v = [t_med[p] for p in cur.get(root, []) if p in t_med]
+            ns = [int(q) for q in re.findall(r"\d+", s(ws.cell(r, cols3["nsyn"]).value))] if "nsyn" in cols3 else []
+            hop3_rows.append(dict(b=b, row=r, cols=cols3, root=root, dist=float(np.median(v)) if v else np.nan,
+                                  n_max=max(ns) if ns else 0, n_sum=sum(ns)))
+    for i, x in enumerate(hop3_rows):
+        x["key"] = (grp_i(x["dist"]), -x["n_max"], -x["n_sum"], i)
 
     # ---- per existing row: distance, group, path, LMC note
     tab_rows = []
@@ -430,12 +477,13 @@ def main():
         g = p1[p1.pre_root.isin(mine)] if k1 else p2[p2.pre_root.isin(mine) & p2.post_root.isin(now(x["fed"]))]
         x["dist"] = med_d(g.d)
         x["grp"] = grp_i(x["dist"])
+        x["nsyn_out"] = first_int(s(ws.cell(x["row"], x["cols"]["nsyn_out"]).value)) if "nsyn_out" in x["cols"] else 0
         x["on_path"] = bool(set(mine) & (role2 if k1 else role1))
         parts = {lmc_now[y] for y in mine if y in lmc_now} if not k1 else set()
         x["lmc"] = sorted(parts)[0] if parts else ""
         tab_rows.append(dict(block=KIND_HOP[x["b"]["kind"]] + (" LOW PRIORITY" if x["b"]["kind"].startswith("low") else ""),
                              root_id=x["root"], added="", n_path=len(g), n_path_optic_lobe=int(g.d.notna().sum()),
-                             distance_columns=round(x["dist"], 2) if not np.isnan(x["dist"]) else "",
+                             distance_um=round(x["dist"], 1) if not np.isnan(x["dist"]) else "",
                              group=grp_name(x["grp"]), on_photoreceptor_path=x["on_path"], lmc_note=x["lmc"]))
 
     # ---- added rows: X / Y cells on no row of the tab
@@ -478,11 +526,11 @@ def main():
                 kind = "in1"
             g = g.assign(d=dist_cols(g))
             dist = med_d(g.d)
-            d.update(_dist=dist, _key=(0, grp_i(dist), 20000 + i), _kind=kind)
+            d.update(_dist=dist, _key=(0, grp_i(dist), -int(d.get("nsyn_out") or 0), 20000 + i), _kind=kind)
             new_rows[kind].append(d)
             tab_rows.append(dict(block=KIND_HOP[kind], root_id=ks, added="added", n_path=len(g),
                                  n_path_optic_lobe=int(g.d.notna().sum()),
-                                 distance_columns=round(dist, 2) if not np.isnan(dist) else "", group=grp_name(grp_i(dist)),
+                                 distance_um=round(dist, 1) if not np.isnan(dist) else "", group=grp_name(grp_i(dist)),
                                  on_photoreceptor_path=True, lmc_note=part))
 
     # ---- moves out of LOW PRIORITY (rows on a path), duplicates of a main-block row dropped when they add nothing
@@ -551,25 +599,26 @@ def main():
     n_note += sum(1 for d in new_rows["in2"] if d["notes"])
 
     # ---- distance column, far right (re-used when present)
+    dist_blocks = sort_blocks + [b for b in blocks if b["kind"] == "hop3"]  # the T4T5 block has the column too
     dc = None
-    for b in sort_blocks:
+    for b in dist_blocks:
         h = hdr_of[id(b)][0]
         for j in range(1, ws.max_column + 1):
-            if s(ws.cell(h, j).value) == DIST:
+            if HC.is_dist_header(s(ws.cell(h, j).value)):
                 dc = j
     if dc is None:
         used = max(j for r in range(1, ws.max_row + 1) for j in range(1, ws.max_column + 1) if s(ws.cell(r, j).value))
         dc = used + 2
     width = max(ws.max_column, dc)
-    for b in sort_blocks:
+    for b in dist_blocks:
         h, cols, _ = hdr_of[id(b)]
         ref = cols.get("neuropils") or max(cols.values())
-        if s(ws.cell(h, dc).value) != DIST:
+        if s(ws.cell(h, dc).value) != DIST:  # a new column, or the 'columns apart' header of before 2026-12-29
             ws.cell(h, dc).value = DIST
             ws.cell(h, dc)._style = copy.copy(ws.cell(h, ref)._style)
     ws.column_dimensions[openpyxl.utils.get_column_letter(dc)].width = 18
-    for x in cell_rows:
-        v = round(x["dist"], 1) if not np.isnan(x["dist"]) else None
+    for x in cell_rows + hop3_rows:  # the distance as listed: um, to the nearest 25
+        v = HC.round_um(x["dist"])
         cell = ws.cell(x["row"], dc)
         if s(cell.value) != s(v):
             cell.value = v
@@ -585,7 +634,11 @@ def main():
         xs = [x for x in cell_rows if x["b"] is b]
         for i, x in enumerate(xs):
             dest = target_of.get(x["row"], b["kind"])
-            key_of[x["row"]] = (tier(x, KIND_HOP[dest] == "T4T5-2"), x["grp"], i if dest == b["kind"] else 10000 + i)
+            # tier (path, putative LMC, rest), the listed distance, then the most synapses first (David 2026-12-29:
+            # "Still rank larger synapse numbers higher in the sheet")
+            key_of[x["row"]] = (tier(x, KIND_HOP[dest] == "T4T5-2"), x["grp"], -x["nsyn_out"],
+                                i if dest == b["kind"] else 10000 + i)
+    key3 = {x["row"]: x["key"] for x in hop3_rows}
     plan, kept_blocks = [], []
     # PRg1toT4T5 keeps ONE empty row above its title (David 2026-12-19: the title in A1 was typed over / emptied, "put
     # an empty row on top of it so people stop making this mistake"); rows above the first block are not in any block,
@@ -617,6 +670,9 @@ def main():
                 ent = [(key_of[r], ("old", r)) for r in data + incoming] + [(d["_key"], ("new", d)) for d in new_rows.get(kind, [])]
                 ent.sort(key=lambda e: e[0])
                 rows_ = [e[1] for e in ent] + [("old", r) for r in other]
+            elif kind == "hop3":  # the targets: by listed distance, then the strongest path connection
+                t_rows = sorted((r for r in own if r in key3), key=lambda r: key3[r])
+                rows_ = [("old", r) for r in t_rows] + [("old", r) for r in own + incoming if r not in key3]
             else:
                 rows_ = [("old", r) for r in own + incoming]
             if kind in ("low_in1", "low_in2", "low_path") and not any(
@@ -683,7 +739,7 @@ def main():
             W.row(r, d, names=names)
             ws.cell(r, 1).fill = PatternFill("solid", fgColor=PATH_FILL)  # no new-row fill here: only new targets get one
             cell = ws.cell(r, dc)
-            cell.value = round(d["_dist"], 1) if not np.isnan(d["_dist"]) else None
+            cell.value = HC.round_um(d["_dist"]) if not np.isnan(d["_dist"]) else None  # as listed: nearest 25 um
             B.log.append(dict(tab=a.tab, row=r, column="row", old="", new=d["root_id_curr"], why=f"added to {d['hop']}: on a photoreceptor path"))
     for o in drop:
         new_of[o] = 0
@@ -732,19 +788,18 @@ def main():
         if t != t0:
             B.put(a.tab, b["first"], 1, t, "block title: cell count")
         if b["kind"] in KIND_HOP:
-            m = re.search(r"; order: .*?; within each group (.*)$", t)
+            m = re.search(r"; order: .*$", t)  # the whole order clause is rewritten (in um since 2026-12-29)
             tail = re.search(r"; (most [^;]*)$", t)
-            old_clause = m.group(1) if m else (tail.group(1) if tail else "as before")
             base = t[:m.start()] if m else (t[:tail.start()] if tail else t)
             first = (PATH_TXT2 + "then putative LMCs (notes), then ") if KIND_HOP[b["kind"]] == "T4T5-2" else (PATH_TXT1 + "then ")
-            B.put(a.tab, b["first"], 1, f"{base}; {ORDER_TXT.format(lmc=first, dist=DIST, old=old_clause)}", "block title: row order")
+            B.put(a.tab, b["first"], 1, f"{base}; {ORDER_TXT.format(lmc=first, dist=DIST)}", "block title: row order")
 
     # ---- notes rows: the distance / path note (replaced or appended), the tracked_in wording
     notes = [b for b in blocks2 if b["kind"] == "notes"]
     if notes:
         nb = notes[-1]
         rows_n = range(nb["first"], nb["last"] + 1)
-        hit = next((q for q in rows_n if s(ws.cell(q, 1).value).startswith("note: distance from PR group 1 column")), None)
+        hit = next((q for q in rows_n if s(ws.cell(q, 1).value).startswith("note: distance from PR group 1 ")), None)
         for q in rows_n:
             t = s(ws.cell(q, 1).value)
             if TRACKED_OLD in t:
@@ -778,7 +833,7 @@ def main():
         if g in pd_of:
             v = [x for x in pd_of[g] if not np.isnan(x)]
             dmed = float(np.median(v)) if v else np.nan
-            txt = PRS_TXT.format(n_t=n_t, n=len(pd_of[g]), d=f"{dmed:.1f}" if v else "?")
+            txt = PRS_TXT.format(n_t=n_t, n=len(pd_of[g]), d=HC.round_um(dmed) if v else "?")
             B.put("PRs", row, 2, txt, "PR group on photoreceptor paths")
             cB.font = Font(name=cA.font.name, size=cA.font.size, bold=True)
             marked += 1
@@ -796,6 +851,19 @@ def main():
             cA.fill = PatternFill(fill_type=None)
         if is_near:
             near.append(g)
+    # the far-right 'N.N columns from PR group 1 (...)' values the renumbering left on the right-side group lines: each
+    # was measured in ONE neuropil, so it converts exactly (columns x that neuropil's column spacing), listed to 25 um
+    n_conv = 0
+    for row in wp.iter_rows():
+        for cc in row:
+            m = PR_LINE_COLS.match(s(cc.value)) if cc.value is not None else None
+            if m:
+                L = "LA_R" if m.group(2).startswith("lamina") else "ME_R"
+                txt = f"{HC.round_um(float(m.group(1)) * col_um[L])} µm from PR group 1 ({m.group(2)})"
+                B.put("PRs", cc.row, cc.column, txt, "PR group line: distance in um")
+                n_conv += 1
+    if n_conv:
+        print(f"PRs tab: {n_conv} group-line distances converted from columns to um", flush=True)
     B.touched.add("PRs")
 
     # ---- T4T5s tab: its inclusion criteria in A2, the free row under the tab title (no row moves)
@@ -834,7 +902,7 @@ def main():
         print(f"LMC call NOT noted - the row's annotation names another type ({len(conflicts)}; root, LMCs tab call, annotation):")
         for z in conflicts:
             print("  " + "\t".join(z))
-    print(f"PRs tab: {marked} groups with photoreceptors on these paths marked; {len(near)} within {PRS_NEAR:g} columns "
+    print(f"PRs tab: {marked} groups with photoreceptors on these paths marked; {len(near)} within {PRS_NEAR:g} um "
           f"(light blue): {sorted(near, key=int)}")
     print(f"rows moved {n_moved}; rules rows written {n_rules}; distance column {openpyxl.utils.get_column_letter(dc)}; per-cell table {out}")
     print(f"full workbook {full}")

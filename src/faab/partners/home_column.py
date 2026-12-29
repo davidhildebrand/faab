@@ -151,6 +151,33 @@ def distance(points_um, labels, lines, col_um=None):
     return d
 
 
+# Distances on the sheet are in um since 2026-12-29 (David: "List the distance in um not in 'columns'... we don't have a
+# good column measurement yet, so we may as well not pretend to"; "Round the distance to 25 um"): the perpendicular
+# distance from the neuropil's line, listed to the nearest STEP_UM; rows are grouped by that value, larger synapse
+# numbers first inside each.
+DIST_UM = "distance from PR group 1 axis (µm)"
+DIST_OLD = "distance from PR group 1 column (columns apart)"  # the header until 2026-12-29: recognized, renamed
+STEP_UM = 25.0
+
+
+def is_dist_header(text):
+    return text in (DIST_UM, DIST_OLD)
+
+
+def dist_um(df, lines):
+    """per-synapse distance in um from the line of its neuropil, for a table with x/y/z (um) and np"""
+    if df is None or not len(df):
+        return np.full(0 if df is None else len(df), np.nan)
+    return distance(df[X].to_numpy(float), df.np.to_numpy(), lines, None)
+
+
+def round_um(d, step=STEP_UM):
+    """a distance as the sheet lists it: the nearest multiple of `step` um (None for NaN / None)"""
+    if d is None or d != d:
+        return None
+    return int(round(float(d) / step) * step)
+
+
 def dist_cols(df, lines, col_um):
     """per-synapse distance in columns for a table with x/y/z (um) and np"""
     if df is None or not len(df):
@@ -209,4 +236,5 @@ def path_for(stamp):
 
 
 __all__ = ["VOX", "LABELS", "ME_COL_UM", "faces", "thickness_dir", "build", "refine", "layer_direction",
-           "depth_spread", "distance", "dist_cols", "extent", "save", "load", "newest", "path_for"]
+           "depth_spread", "distance", "dist_cols", "dist_um", "round_um", "is_dist_header", "DIST_UM", "DIST_OLD",
+           "STEP_UM", "extent", "save", "load", "newest", "path_for"]

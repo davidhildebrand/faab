@@ -132,7 +132,7 @@ def main():
     pieces = sorted({p for v in cur.values() for p in v})
     S = pd.concat([HS.synapse_sites(snap, c, pieces, "pre", a.cap), HS.synapse_sites(snap, c, pieces, "post", a.cap)])
     S = S[S.np.isin(HC.LABELS)]
-    S = S.assign(d=HC.dist_cols(S, lines, col_um))
+    S = S.assign(d=HC.dist_um(S, lines))  # um since 2026-12-29; rows are placed by the distance as listed (nearest 25 um)
     med = S.groupby("cell").d.median().to_dict()
     for t in todo:
         v = [med[p] for p in cur.get(t["id"], []) if p in med]
@@ -141,16 +141,18 @@ def main():
     # ---- where each new row goes: after the target rows, in its whole column, first among that column's rows
     def key_existing(r, h):
         dc = hdr[h].get(HS.DIST)
+        if dc is None:  # a tab still in columns (before 2026-12-29) cannot be compared with um: run the home sort first
+            raise SystemExit(f"T4T5s has no '{HS.DIST}' column yet: run home_column_sort.py --tabs T4T5s first")
         d = ws.cell(r, dc).value if dc else None
         d = float(d) if isinstance(d, (int, float)) else np.nan
         conf = HS.CONF.get(s(ws.cell(r, hdr[h]["confidence"]).value).lower(), len(HS.CONF))
         is_t = (ws.cell(r, 1).fill.fgColor.rgb == TARGET_FILL) if ws.cell(r, 1).fill.fill_type == "solid" else False
-        return (0 if is_t else 1, int(np.floor(round(d, 1))) if not np.isnan(d) else 10 ** 6, conf,
+        return (0 if is_t else 1, HC.round_um(d) if not np.isnan(d) else 10 ** 6, conf,
                 d if not np.isnan(d) else 0.0)
 
     def key_new(t):
         d = t["dist"]
-        return (1, int(np.floor(round(d, 1))) if not np.isnan(d) else 10 ** 6, HS.CONF["annotated"],
+        return (1, HC.round_um(d) if not np.isnan(d) else 10 ** 6, HS.CONF["annotated"],
                 d if not np.isnan(d) else 0.0)
 
     inserts = {}  # existing row before which new rows go (or block end + 1) -> [todo]
@@ -171,7 +173,7 @@ def main():
                    reason=f"labeled {t['type']} on the PRg1toT4T5 tab (T4T5-2 block) but missing here; added {date} "
                           f"(David 2026-12-13)")
         if not np.isnan(t["dist"]):
-            put[HS.DIST] = round(t["dist"], 1)
+            put[HS.DIST] = HC.round_um(t["dist"])
         for name, v in put.items():
             j = hdr[h].get(name)
             if j:

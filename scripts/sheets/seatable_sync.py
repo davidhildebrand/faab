@@ -873,7 +873,8 @@ def add_left(wb, B, L, link):
     B.touched.add("PRs")
 
 
-R7_EXTRA = ("distance_columns", "R7_match")  # the subtable's two own columns, right of 'link'
+R7_EXTRA = ("distance_um", "R7_match")  # the subtable's two own columns, right of 'link' ('distance_columns' until
+#                                         2026-12-29; scripts/sheets/distance_um.py converted the sheet's subtable)
 
 
 def add_r7_candidates(wb, B, C, link):
@@ -924,8 +925,8 @@ def add_r7_candidates(wb, B, C, link):
         for name in ("root_id_orig", "class", "root_id_curr", "xyz", "status", "notes"):
             if name in cols:
                 ws.cell(r, cols[name], x.get(name) or None)
-        d = x.get("dist", "")
-        ws.cell(r, cols["distance_columns"], round(float(d), 1) if str(d) not in ("", "nan") else None)
+        d = x.get("dist_um", "")  # um, listed to the nearest 25 (the rows table needs a dist_um column since 2026-12-29)
+        ws.cell(r, cols["distance_um"], int(round(float(d) / 25.0) * 25) if str(d) not in ("", "nan") else None)
         ws.cell(r, cols["R7_match"], x.get("match") or None)
         r += 1
     B.log.append(dict(tab="PRs", row=last + 2, column="", old="", new=f"{len(C)} rows", why="R7 candidates subtable added"))

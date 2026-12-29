@@ -59,9 +59,11 @@ for side, other in (("pre", "post"), ("post", "pre")):
     k = keep[keep[f"{side}_root"].isin(cand)]
     P = st.loc[k.id.to_numpy(), [f"{side}_x", f"{side}_y", f"{side}_z"]].to_numpy(float) * VOX
     lab = np.array(labs, dtype=object)[k.roi.to_numpy()]
-    rows.append(pd.DataFrame(dict(cell=k[f"{side}_root"].to_numpy(), np=lab, dist=HC.distance(P, lab, lines, col_um))))
+    rows.append(pd.DataFrame(dict(cell=k[f"{side}_root"].to_numpy(), np=lab, dist=HC.distance(P, lab, lines, col_um),
+                                  um=HC.distance(P, lab, lines, None))))
 D = pd.concat(rows)
 T["dist_cols"] = D.groupby("cell").dist.median()
+T["dist_um"] = D.groupby("cell").um.median()  # what the T2T3s tab lists since 2026-12-29 (to the nearest 25 um)
 T["dist_ME"] = D[D.np == "ME_R"].groupby("cell").dist.median()
 T["dist_LO"] = D[D.np == "LO_R"].groupby("cell").dist.median()
 T["sites"] = D.groupby("cell").size()

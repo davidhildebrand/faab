@@ -35,12 +35,16 @@ from faab.partners.sheet import utc_stamp
 
 TAB = "T2T3s"
 COLS = ["root_id_orig", "root_id_curr", "xyz", "side", "putative_type", "annotation", "status", "pr_date", "proofreader",
-        "chk_date", "checker", "notes", "SeaTable", "link", "distance_columns", "pathway_synapses", "soma",
+        "chk_date", "checker", "notes", "SeaTable", "link", "distance_um", "pathway_synapses", "soma",
         "confirmed_type", "reason", "tracked_in"]
 SHEET_TABS = ("PRg1toT4T5", "PRs", "PRg1hop1", "PRg1hop2", "PRg2hop1", "Mi1s", "LMCs", "T4T5s")
 STATUS_RANK = {"checked": 0, "twigs_reviewed": 1, "proofread": 1, "complete": 2, "adequate": 2, "review": 3, "to_review": 3,
                "in progress": 4, "needs_extending": 5, "incomplete": 5, "missing soma": 6, "stopped": 7}
-NEAR = 3.0     # columns: the priority block's distance limit
+NEAR = 15.0    # um: the priority block's distance limit. Distances are in um since 2026-12-29 (David: "Replace
+#                distance_columns with a um metric"; listed to the nearest STEP um like the other tabs); the limit was
+#                3 columns until then (16.5 um in the medulla). The status table needs a dist_um column
+#                (scratch/motion/t2t3_home.py); scripts/sheets/distance_um.py converted the live tab that night.
+STEP = 25.0
 VOXNM = np.array([16.0, 16.0, 45.0])
 SKELS = fig("t2t3_tab_skels.pkl")
 POINTS_TSV = fig("t2t3_tab_points.tsv")
@@ -265,7 +269,7 @@ def cmd_build(a):
         n_lo = int(x.out_LO_R) if pd.notna(x.out_LO_R) else 0
         n_out = int(x.n_out) if pd.notna(x.n_out) else 0
         why = [SHAPE[x.what], f"{n_lo} of {n_out} outputs in the lobula"]
-        d = float(x.dist_cols) if pd.notna(x.dist_cols) else np.nan
+        d = float(x.dist_um) if pd.notna(getattr(x, "dist_um", np.nan)) else np.nan
         strong = int(x.n_strong_main) if pd.notna(x.n_strong_main) else 0
         if not status and s(o.get("status")):  # typed on this tab only
             status = s(o.get("status"))
@@ -276,7 +280,7 @@ def cmd_build(a):
                          chk_date=(best[5] if best else "") or o.get("chk_date") or "", checker=(best[4] if best else "") or s(o.get("checker")),
                          notes="; ".join(notes),
                          SeaTable=f"present: {label}" if label else "", link="",
-                         distance_columns="" if np.isnan(d) else f"{d:.1f}", pathway_synapses=pathway_text(x), soma=soma,
+                         distance_um="" if np.isnan(d) else str(int(round(d / STEP) * STEP)), pathway_synapses=pathway_text(x), soma=soma,
                          confirmed_type=s(o.get("confirmed_type")), reason="; ".join(why), tracked_in="; ".join(dict.fromkeys(y[0] for y in rows)),
                          _d=d if not np.isnan(d) else 1e9, block=TM_BLOCK if tm else (0 if (d <= NEAR or strong >= 1) else 1)))
     R = pd.DataFrame(recs).drop_duplicates("root_id_curr")
@@ -285,8 +289,8 @@ def cmd_build(a):
         R[c] = R[c].map(lambda v: v.strftime("%Y-%m-%d") if isinstance(v, datetime.datetime) else ("" if pd.isna(v) else v))
     L = links(R, stamp)
     now = datetime.datetime.now(datetime.timezone.utc)
-    lines = [f">>> T2 / T3 candidates, right optic lobe: {len(R)} cells, nearest to the PR group 1 home column first (updated {now:%Y-%m-%d %H:%M} UTC)"]
-    titles = {0: (f"priority: {{n}} cells within {NEAR:.0f} columns of the home column, or with a connection of 3 or more synapses "
+    lines = [f">>> T2 / T3 candidates, right optic lobe: {len(R)} cells, nearest to the PR group 1 axis first (updated {now:%Y-%m-%d %H:%M} UTC)"]
+    titles = {0: (f"priority: {{n}} cells within {NEAR:.0f} µm of the PR group 1 axis, or with a connection of 3 or more synapses "
                   "to a PR+1 / PR+2 / PR+3 cell ({k})", "priority"),
               1: ("other candidates: {n} cells ({k}); the link shows the nearest 100", "others"),
               TM_BLOCK: ("likely Tm cells, not T2 / T3: {n} cells (soma on the Tm side, a fiber leaving the medulla on the Tm side, or "
@@ -314,7 +318,8 @@ def cmd_build(a):
         "note: putative_type is the shape of the medulla arbor: T3-like (proximal layers only), T2a-like (mostly proximal), "
         "T2-like (distal and proximal), T-like (a T cell by its soma or wiring, with another arbor shape), Tm-like (see the last block). A T2-like arbor "
         "alone does not make a T2 cell: nearly all cells with that arbor are Tm cells.",
-        "note: distance_columns = distance of the cell's synapses from the PR group 1 home column, in columns; "
+        "note: distance_um = median distance of the cell's synapses in the right medulla and lobula from the PR group 1 "
+        "axis (the line through the PR group 1 path), in µm, to the nearest 25 µm; "
         "pathway_synapses = its synapses today with the cells of the PRg1toT4T5 tab (PR+1, PR+2, PR+3, T4T5-1).",
         "note: to confirm, write the type in confirmed_type (T2, T2a, T3, or what the cell is instead) and your name in "
         "checker (date in chk_date).",
@@ -343,9 +348,9 @@ def cmd_xlsx(a):
         wb.remove(wb[TAB])
     out = wb.create_sheet(TAB)
     out.sheet_view.showGridLines = src.sheet_view.showGridLines
-    near = {"side": "PRtype", "putative_type": "PRtype", "distance_columns": "status", "pathway_synapses": "notes", "soma": "status",
+    near = {"side": "PRtype", "putative_type": "PRtype", "distance_um": "status", "pathway_synapses": "notes", "soma": "status",
             "confirmed_type": "annotation", "reason": "notes", "tracked_in": "notes"}
-    widths = {"side": 6, "putative_type": 12, "distance_columns": 11, "pathway_synapses": 34, "soma": 12, "confirmed_type": 14,
+    widths = {"side": 6, "putative_type": 12, "distance_um": 11, "pathway_synapses": 34, "soma": 12, "confirmed_type": 14,
               "reason": 60, "tracked_in": 22}
     for j, name in enumerate(COLS, 1):
         sc = s_hdr.get(name) or s_hdr.get(near.get(name, ""), None)
@@ -364,7 +369,7 @@ def cmd_xlsx(a):
             v = text if text != "" else None
             if kind == "data" and name in ("pr_date", "chk_date") and v:
                 v = as_date(v) or v
-            if kind == "data" and name == "distance_columns" and v:
+            if kind == "data" and name == "distance_um" and v:
                 v = float(v)
             c = out.cell(i, j)
             if style_row:

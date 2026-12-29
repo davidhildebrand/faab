@@ -70,19 +70,21 @@ from faab.partners.sheet import cell_text as s, utc_stamp
 from faab.pr.prs_tab import dedupe, restore, snapshot
 
 IDS = re.compile(r"\d{15,}")
-DIST = "distance from PR group 1 column (columns apart)"
-NOTE_PREFIX = "note: order and distance from PR group 1 column"
+# distances are in um since 2026-12-29, listed to the nearest 25 um (David: "we don't have a good column measurement
+# yet, so we may as well not pretend to"; "Round the distance to 25 um"); the old header and wordings are still read
+DIST = HC.DIST_UM
+NOTE_MATCH = "note: order and distance from PR group 1 "  # 'column' until 2026-12-29, 'axis' since
+NOTE_PREFIX = NOTE_MATCH + "axis"
 NOTE = (NOTE_PREFIX + " (far-right column, {date}) = the median distance of the cell's synapses (inputs and outputs) "
         "in the right lamina, medulla, lobula and lobula plate from the line through the PR group 1 path (the same line "
-        "as on the PRg1toT4T5 tab: in the medulla from the PR+1 -> PR+2 synapses to the T4/T5 candidates' dendrites, "
-        "in the lobula and lobula plate through the candidates' synapses there, across the layers), in columns "
-        "(medulla 5.5 um, the spacing of neighboring R7 terminals; the other neuropils scaled to the same number of "
-        "columns). Rows go by whole columns (0-1, 1-2, ...), {inside} inside each; blank = no synapses in the right "
+        "as on the PRg1toT4T5 tab: in the medulla from the PR+1 -> PR+2 synapses to the first targets' dendrites, "
+        "in the lobula and lobula plate through their synapses there, across the layers), in µm, to the nearest 25 µm. "
+        "Rows go by that distance (0, 25, 50, ...), {inside} inside each; blank = no synapses in the right "
         "optic lobe (at the end).")
 ORDER_OLD = "by confidence of the T4/T5 match"
-ORDER_NEW = ("by distance from the PR group 1 column (whole columns, closest first; inside each by confidence, then "
+ORDER_NEW = ("by distance from the PR group 1 axis (to the nearest 25 µm, closest first; inside each by confidence, then "
              f"distance; column '{DIST}' far right)")
-PR_DIST = re.compile(r"^\d+(?:\.\d+)? columns from PR group 1 \((lamina cartridge center|medulla R7/R8 sites)\)$|"
+PR_DIST = re.compile(r"^\d+(?:\.\d+)? (?:columns|µm) from PR group 1 \((lamina cartridge center|medulla R7/R8 sites)\)$|"
                      r"^no lamina or medulla sites")
 PR_SECTION = ("groups not worked on yet (status 'candidate', no proofreader or dates) renumbered {date} by the distance "
               "of their lamina cartridge center from the PR group 1 column (far-right value on each group line); "
@@ -221,7 +223,7 @@ def targets_up(wb, tab, c, targets):
     end = max(b[2][-1] if b[2] else b[1] for b in blocks)
     for r in range(end + 1, ws.max_row + 1):
         t = s(ws.cell(r, 1).value)
-        if t.startswith(NOTE_PREFIX) and TARGETS_NOTE.strip() not in t:
+        if t.startswith(NOTE_MATCH) and TARGETS_NOTE.strip() not in t:
             ws.cell(r, 1).value = t + TARGETS_NOTE
             note(tab, r, 1, t, t + TARGETS_NOTE, "note: target cells first")
     print(f"{tab}: {moved} target rows moved up; the other rows keep their order", flush=True)
@@ -251,7 +253,7 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date, targets=()):
     pieces = sorted({p for v in cur.values() for p in v})
     S = pd.concat([synapse_sites(snap, c, pieces, "pre", cap), synapse_sites(snap, c, pieces, "post", cap)])
     S = S[S.np.isin(HC.LABELS)]
-    S = S.assign(d=HC.dist_cols(S, lines, col_um))
+    S = S.assign(d=HC.dist_um(S, lines))
     med = S.groupby("cell").d.median().to_dict()
     n_ol = S.groupby("cell").size().to_dict()
     dist, rows_t = {}, []
@@ -260,16 +262,16 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date, targets=()):
         k = int(sum(n_ol.get(p, 0) for p in cur.get(root, [])))
         dist[r] = float(np.median(v)) if v else np.nan
         rows_t.append(dict(tab=tab, row=r, root_id=root, n_optic_lobe_sites=k,
-                           distance_columns=round(dist[r], 2) if v else ""))
+                           distance_um=round(dist[r], 1) if v else ""))
     have = [d for d in dist.values() if not np.isnan(d)]
     print(f"{tab}: {len(have)} of {len(dist)} cells with synapses in the right optic lobe; distance median "
-          f"{np.median(have) if have else float('nan'):.1f} columns", flush=True)
+          f"{np.median(have) if have else float('nan'):.1f} um", flush=True)
     if not have:
         print(f"{tab}: no cell has synapses in the right optic lobe (left optic lobe?): left as it is", flush=True)
         return pd.DataFrame(rows_t)
 
     # ---- distance column, far right (re-used when present)
-    dc = next((j for h in hdr for j in range(1, ws.max_column + 1) if s(ws.cell(h, j).value) == DIST), None)
+    dc = next((j for h in hdr for j in range(1, ws.max_column + 1) if HC.is_dist_header(s(ws.cell(h, j).value))), None)
     if dc is None:
         dc = last_used_col(ws) + 2
     ws.column_dimensions[openpyxl.utils.get_column_letter(dc)].width = 18
@@ -280,18 +282,18 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date, targets=()):
             ws.cell(h, dc)._style = copy.copy(ws.cell(h, ref)._style)
             note(tab, h, dc, "", DIST, "distance column header")
 
-    # ---- order inside each block: whole columns, old order inside; no sites last
+    # ---- order inside each block: the distance as listed (nearest 25 um), old order inside; no sites last
     moved = 0
     for _, h, rows in blocks:
-        conf = hdr[h].get("confidence")  # T4T5s: inside a whole column, by confidence tier, then by distance
+        conf = hdr[h].get("confidence")  # T4T5s: inside one listed distance, by confidence tier, then by distance
         tier = lambda r: CONF.get(s(ws.cell(r, conf).value).lower(), len(CONF)) if conf else 0  # noqa: E731
         key = {r: (0 if is_t[r] else 1,
-                   (0 if is_t[r] else int(np.floor(round(dist[r], 1)))) if not np.isnan(dist[r]) else 10 ** 6,
+                   (0 if is_t[r] else HC.round_um(dist[r])) if not np.isnan(dist[r]) else 10 ** 6,
                    0 if is_t[r] else tier(r),
                    dist[r] if (conf or is_t[r]) and not np.isnan(dist[r]) else 0.0, i) for i, r in enumerate(rows)}
         new = sorted(rows, key=lambda r: key[r])
         for r in rows:
-            v = round(dist[r], 1) if not np.isnan(dist[r]) else None
+            v = HC.round_um(dist[r])
             cell = ws.cell(r, dc)
             if s(cell.value) != s(v):
                 cell.value = v
@@ -310,7 +312,7 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date, targets=()):
     for r in range(1, blocks[0][1]):
         t = s(ws.cell(r, 1).value)
         if t.startswith(">>>"):
-            u = re.sub(r"by distance from the PR group 1 column \(.*? far right\)(?:; the PR group 1 target cells "
+            u = re.sub(r"by distance from the PR group 1 (?:column|axis) \(.*? far right\)(?:; the PR group 1 target cells "
                        r".*? light blue)?", lambda m: ORDER_NEW + (TARGETS_TXT if targets else ""),
                        t.replace(ORDER_OLD, ORDER_NEW))
             if u != t:
@@ -321,7 +323,7 @@ def sort_tab(wb, tab, lines, col_um, snap, c, cap, date, targets=()):
     txt = NOTE.format(date=date, inside=inside) + (TARGETS_NOTE if targets else "")
     end = max(b[2][-1] if b[2] else b[1] for b in blocks)
     note_rows = [r for r in range(end + 1, ws.max_row + 1) if s(ws.cell(r, 1).value).startswith("note:")]
-    hit = next((r for r in note_rows if s(ws.cell(r, 1).value).startswith(NOTE_PREFIX)), None)
+    hit = next((r for r in note_rows if s(ws.cell(r, 1).value).startswith(NOTE_MATCH)), None)
     if hit is None:
         last = note_rows[-1] if note_rows else end + 1
         hit = last + 1
@@ -444,7 +446,7 @@ def renumber_prs(wb, lines, col_um, snap, c, date, stamp, also=(), seatable=None
             rec[f"members_{L}"] = len(P)
             if P and "dist" not in rec:
                 ctr = np.median(np.array(P), axis=0)
-                rec.update(dist=float(HC.distance(ctr[None], [L], lines, col_um)[0]), measured_in=L,
+                rec.update(dist=float(HC.distance(ctr[None], [L], lines, None)[0]), measured_in=L,  # um since 2026-12-29
                            center_um=np.round(ctr, 1).tolist())
         rec.setdefault("dist", np.nan)
         rec.setdefault("measured_in", "")
@@ -510,7 +512,7 @@ def renumber_prs(wb, lines, col_um, snap, c, date, stamp, also=(), seatable=None
         rr = title_now[g]
         d = T.loc[g, "dist"]
         where = "lamina cartridge center" if T.loc[g, "measured_in"] == "LA_R" else "medulla R7/R8 sites"
-        txt = f"{d:.1f} columns from PR group 1 ({where})" if not np.isnan(d) else "no lamina or medulla sites yet"
+        txt = f"{HC.round_um(d)} µm from PR group 1 ({where})" if not np.isnan(d) else "no lamina or medulla sites yet"
         cell = ws.cell(rr, dc)
         if s(cell.value) != txt:
             note("PRs", rr, dc, cell.value, txt, "distance from PR group 1")

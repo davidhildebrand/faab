@@ -41,7 +41,7 @@ cell (>= 3). The block's existing rows stay as they are; new rows follow them, c
 their inputs) unless --hold-target-inputs. The T4T5 block is ordered by distance, existing rows too, and gets the
 distance column. Reached cells that sit on a T4T5-1 / T4T5-2 / PR+1 / PR+2 row move to the T4T5 block with their row.
 --new-fill RGB fills column A and the status cell of the rows this run adds to PRg1toT4T5 (one-off highlight).
---t4t5-2-max-cols N: cells farther than N columns from the PR group 1 column are not ADDED to T4T5-2 (rows the
+--t4t5-2-max-um N: cells farther than N um from the PR group 1 axis are not ADDED to T4T5-2 (rows the
 block has stay). T4T5-2 follows new T4T5-1 rows one run later (its seeds are the block's rows): update_book runs
 this step twice with --census-targets.
 Not covered yet: T4T5s (lobula-plate rule) and LMCs (photoreceptor input rule).
@@ -77,9 +77,9 @@ LARGE_CABLE, LARGE_OUTSIDE = 1500.0, 0.15
 PATH_FILL = "FFCCE8F8"  # column A of PRg1toT4T5 rows on a photoreceptor path (scripts/partners/t4t5_sort.py)
 TABS = ("PRs", "PRg1hop1", "PRg2hop1", "PRg1hop2", "PRg1toT4T5")
 CENSUS_TAB, CENSUS_WIDE = "T4T5s", 40  # --census-targets: a path cell feeding >= 40 T4T5s cells is wide-field, not followed
-CENSUS_DIST = "distance from PR group 1 column (columns apart)"
+CENSUS_DIST = HC.DIST_UM  # the distance column's header (um since 2026-12-29; HC.DIST_OLD is still read)
 PR3_TITLE = ("T4T5 (the targets = PR+3, 3 connections downstream of the PRs): {n} T4/T5 cells reached from PR group 1 "
-             "through a PR+1 and a PR+2 cell (>= 3 synapses per connection), closest to the PR group 1 column first; "
+             "through a PR+1 and a PR+2 cell (>= 3 synapses per connection), closest to the PR group 1 axis first; "
              "{n0} came from an earlier candidate list, the others from the T4T5s tab by the same rule (since {day})")
 
 
@@ -141,7 +141,7 @@ def ranked(counts, tracked_cells, min_n=1, listed=()):
                   key=lambda kv: (-kv[1], kv[0] not in listed, kv[0] not in tracked_cells, int(kv[0])))
 
 
-def analyze(book, census=False, hold=False, max_cols=None):
+def analyze(book, census=False, hold=False, max_um=None):
     wb = openpyxl.load_workbook(book, read_only=True)
     tabs = {t: read_tab(wb[t], t) for t in TABS if t in wb.sheetnames}
     crows = read_tab(wb[CENSUS_TAB], CENSUS_TAB) if census and CENSUS_TAB in wb.sheetnames else []
@@ -264,7 +264,7 @@ def analyze(book, census=False, hold=False, max_cols=None):
 
         def cdist(t):
             try:
-                return float(cen[t]["v"].get(CENSUS_DIST, ""))
+                return float(cen[t]["v"].get(CENSUS_DIST, "") or cen[t]["v"].get(HC.DIST_OLD, ""))
             except ValueError:
                 return float("inf")
     old_targets = set(targets)
@@ -386,11 +386,13 @@ def analyze(book, census=False, hold=False, max_cols=None):
             best2[c] = max(best2[c], n)
     cand2 = [(c, n) for c, n in sorted(best2.items(), key=lambda kv: (-kv[1], int(kv[0])))
              if n >= THR and c not in skip5 | Y and best1.get(c, 0) < THR]
-    # distance of each T4T5-2 candidate from the PR group 1 column (the T4/T5 sort's measure: the median over its
-    # synapses onto the seeds it feeds with >= 3, from the newest saved home-column lines); --t4t5-2-max-cols N keeps
-    # candidates farther than N columns out of the block (David 2026-12-29: "Perhaps it should be limited by
-    # distance"). Rows the block already has are never taken out by distance.
+    # distance of each T4T5-2 candidate from the PR group 1 axis in um (the T4/T5 sort's measure: the median over its
+    # synapses onto the seeds it feeds with >= 3, from the newest saved home-column lines); --t4t5-2-max-um N keeps
+    # candidates farther than N um out of the block (David 2026-12-29: "Perhaps it should be limited by distance";
+    # he picked 5 columns, restated as 25 um when the sheet's distances went to um the same night; the median before
+    # rounding is compared). Rows the block already has are never taken out by distance.
     far2 = set()
+    max_cols = max_um  # (the name the code below was written with)
     if cand2 and (census or max_cols is not None):
         try:
             lines, col_um, meta = HC.load()
@@ -405,20 +407,20 @@ def analyze(book, census=False, hold=False, max_cols=None):
             df = df[strong]
             P = df[["post_x", "post_y", "post_z"]].to_numpy(float) * HC.VOX
             df = df.assign(x=P[:, 0], y=P[:, 1], z=P[:, 2], np=ol_meshes.assign(P, HC.LABELS) if len(df) else [])
-            df = df.assign(d=HC.dist_cols(df, lines, col_um), pre=df.pre_root.astype(str))
+            df = df.assign(d=HC.dist_um(df, lines), pre=df.pre_root.astype(str))
             med = df.groupby("pre").d.median()
             dist2 = {c: (float(med[c]) if c in med.index and med[c] == med[c] else float("nan")) for c in ids2}
-            edges = [2, 3, 4, 5, 6, 8, 10]
+            edges = [10, 15, 20, 25, 30, 40, 50]
             v = [d for d in dist2.values() if d == d]
             cum = ", ".join(f"<= {e}: {sum(1 for d in v if d <= e)}" for e in edges)
             A.setdefault("reports", []).append(
                 f"T4T5-2 candidates (>= 3 onto a T4T5-1 seed, on no row yet): {len(cand2)}; by distance from the PR group 1 "
-                f"column in columns (lines {os.path.basename(meta['path'])}): {cum}, all with a distance {len(v)}, "
+                f"axis in um (lines {os.path.basename(meta['path'])}): {cum}, all with a distance {len(v)}, "
                 f"none in the right optic lobe {len(dist2) - len(v)}")
             if max_cols is not None:
                 far2 = {c for c, d in dist2.items() if d == d and d > max_cols}
-                A["reports"].append(f"T4T5-2: {len(far2)} candidates farther than {max_cols:g} columns are not added "
-                                    f"(--t4t5-2-max-cols); {len(cand2) - len(far2)} added")
+                A["reports"].append(f"T4T5-2: {len(far2)} candidates farther than {max_cols:g} um are not added "
+                                    f"(--t4t5-2-max-um); {len(cand2) - len(far2)} added")
     for c, n in cand2:
         if c not in far2:
             add("PRg1toT4T5", "T4T5-2", c, n, ">= 3 onto a T4T5-1 seed")
@@ -728,7 +730,7 @@ def apply(A, out_path):
         # the T4T5 block's distance column: the column the other blocks' headers use for it
         pr3_dist, pr3_hdr = {}, None
         dc = next((j for q in range(1, last + 1) if s(snap[q][0][0]) == "hop"
-                   for j, (v, _, _) in enumerate(snap[q], 1) if s(v) == CENSUS_DIST), None) if tab == "PRg1toT4T5" else None
+                   for j, (v, _, _) in enumerate(snap[q], 1) if HC.is_dist_header(s(v))), None) if tab == "PRg1toT4T5" else None
 
         def put_dist(i, dist, style_j):
             cc = ws.cell(i, dc)
@@ -856,7 +858,9 @@ def apply(A, out_path):
                 # one-off highlight of the TARGET rows this run adds: column A and the status cell (David 2026-12-29:
                 # "Not all 1599 new rows should be in purple. The top PR+3 cases that are T4/T5 should be"; the other
                 # blocks' new rows are led by the pink priority marks of scripts/sheets/t4t5_priority.py)
-                if A.get("new_fill") and tab == "PRg1toT4T5" and not d.get("_moved") and d.get("hop") == "PR+3":
+                # (targets that moved in from another block too: David, "Why are there NEW PR+3 target cases that
+                # aren't purple?")
+                if A.get("new_fill") and tab == "PRg1toT4T5" and d.get("hop") == "PR+3":
                     for j in {1, names.index("status") + 1} if "status" in names else {1}:
                         ws.cell(i, j).fill = PatternFill("solid", fgColor=A["new_fill"])
                 log.append(dict(tab=tab, row="", root=d["root_id_curr"], column="(row)", old="", new="added",
@@ -912,7 +916,7 @@ def main():
     do = "--apply" in sys.argv
     arg = lambda k: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else None  # noqa: E731
     A = analyze(book, census="--census-targets" in sys.argv, hold="--hold-target-inputs" in sys.argv,
-                max_cols=float(arg("--t4t5-2-max-cols")) if arg("--t4t5-2-max-cols") else None)
+                max_um=float(arg("--t4t5-2-max-um")) if arg("--t4t5-2-max-um") else None)
     A["new_fill"] = sys.argv[sys.argv.index("--new-fill") + 1] if "--new-fill" in sys.argv else ""
     if do:
         out = os.path.join(TMP, f"{utc_stamp()}_membership_full.xlsx")
