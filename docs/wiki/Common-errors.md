@@ -183,6 +183,16 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 
 **How to fix it.** If you are still working on the cell, put today's date in pr_date. If you are not, set the status back to NEW and take your name off the row, so that someone else can pick the cell up. If you have finished, set the status to adequate (backbone proofread) or twigs_reviewed (after twig capture), in both the sheet and SeaTable.
 
+### Missing SeaTable annotator (proofreader listed, no annotator)
+
+```
+• PRg1toT4T5: 648518347123456789: SeaTable row 12345 has proofreader 'XX' but no annotator
+```
+
+**What it means.** The cell's SeaTable row names a proofreader, but its annotator column is empty. Whoever adds a cell to SeaTable for the first time puts their initials in the annotator column. If that person also proofread the cell, their initials go in the proofreader column too.
+
+**How to fix it.** Open the SeaTable row (the number in the line is its serial_id). If you added the row, put your initials in the annotator column, and keep them in the proofreader column if you also merged or split the cell. If someone else added the row, ask them to add theirs.
+
 ## Troubleshooting
 
 ### Neuroglancer: the EM panels and the 3D view do not load together

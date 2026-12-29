@@ -54,6 +54,12 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 coarser blank field is reported when at least 3 other rows of that type, and more than half of them,
                 carry one same value there (incomplete_labels). Named: the sheet's proofreaders and the SeaTable
                 row's annotators. SeaTable rows of cells not on the sheet are not reported. Same SeaTable read
+  annotator_missing  a SeaTable row on a cell of the sheet that names a proofreader but no annotator (David
+                2026-12-29: "proofreader exists but annotator does not. When someone adds to SeaTable for the first
+                time, they should put their initials as annotator. If they were also the proofreader, they should
+                put their initials there, too"). One issue per SeaTable row; named: the row's proofreaders in
+                SeaTable. SeaTable rows of cells not on the sheet are not reported (on 2026-12-29: 101 of the 326
+                such rows were on the sheet). Same SeaTable read
   stale_in_progress  a cell with a row 'in progress' for STALE_DAYS (10; FAAB_OL_BOT_STALE_DAYS) or more whose root
                 has not changed (no merge or split) for as long (David 2026-12-18; on 12-14, 57 of 86 cells in
                 progress had never been edited). Claimed since = the row's pr_date, else the first day the daily
@@ -223,6 +229,8 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
                         "it in SeaTable? (the next sheet update then shows the full label)",
     "stale_in_progress": f"'in progress' for {STALE_DAYS} days or more, and the cell has not been edited for "
                          f"{STALE_DAYS} days or more: still working on it?",
+    "annotator_missing": "SeaTable row names a proofreader but no annotator: add the initials of whoever added the "
+                         "row to the annotator column (your own in both columns if you did both)",
 }
 # each check's heading in messages (David 2026-12-06: "make the headers to each subsection more clear ... not all
 # lowercase ... clearly different subsections", then sentence case like his examples); TITLES stays as the one-line
@@ -242,6 +250,7 @@ HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "In
     "status_vs_seatable": "Conflicting `status` (differs from SeaTable)",
     "incomplete_label": "Incomplete SeaTable label (blank where the type's other rows are filled)",
     "stale_in_progress": "Stale `status` (in progress, no recent edits)",
+    "annotator_missing": "Missing SeaTable `annotator` (proofreader listed, no annotator)",
 }
 assert set(HEADINGS) == set(TITLES)
 # the wiki page with one section per heading above (an example line, what it means, how to fix it): its source is
@@ -393,8 +402,8 @@ LABEL_MIN, LABEL_SHARE = 3, 0.5  # incomplete_label: at least 3 other rows of th
 
 class Cells(dict):
     """seatable_cells' answer, {live root: [the statuses of its SeaTable rows]}, with .rows = one dict per SeaTable
-    row (root, serial, annotator, the LABEL_FIELDS) for the incomplete_label check; None when the label columns
-    could not be read"""
+    row (root, serial, annotator, proofreader, the LABEL_FIELDS) for the incomplete_label and annotator_missing
+    checks; None when those columns could not be read"""
     rows = None
 
 
@@ -526,15 +535,16 @@ def backup(stamp, book=None):
 
 def seatable_cells(c, t):
     """({live root of a SeaTable aedes_main row: [the statuses of its rows]}, note): one read-only SeaTable query
-    (supervoxel ids, statuses, and the label columns for incomplete_label) and one get_roots call; a row without a
-    supervoxel keeps its stored root_id. On no access: (None, why), and the SeaTable checks (not_in_seatable,
-    status_vs_seatable, incomplete_label) are skipped. If only the label columns cannot be read, the answer's .rows is
-    None and incomplete_label alone is skipped"""
+    (supervoxel ids, statuses, the label columns for incomplete_label, and annotator / proofreader for
+    annotator_missing) and one get_roots call; a row without a supervoxel keeps its stored root_id. On no access:
+    (None, why), and the SeaTable checks (not_in_seatable, status_vs_seatable, incomplete_label, annotator_missing)
+    are skipped. If only the label and people columns cannot be read, the answer's .rows is None and incomplete_label
+    and annotator_missing alone are skipped"""
     q = "SELECT supervoxel_id, root_id, status{} FROM aedes_main"
     try:
         tab = seatable_table()
         try:
-            recs = tab.query(q.format(", serial_id, annotator, " + ", ".join(f"`{f}`" for f in LABEL_FIELDS)),
+            recs = tab.query(q.format(", serial_id, annotator, proofreader, " + ", ".join(f"`{f}`" for f in LABEL_FIELDS)),
                              no_limit=True)
             labeled = True
         except Exception:  # a renamed label column: the status checks still run
@@ -554,6 +564,8 @@ def seatable_cells(c, t):
             if labeled:
                 rows.append(dict({f: str(r.get(f) or "").strip() for f in LABEL_FIELDS}, root=root,
                                  serial=str(r.get("serial_id") or "").strip(),
+                                 proofreader=[p.strip() for p in re.split(r"[;,/&]| and ", str(r.get("proofreader") or ""))
+                                              if p.strip()],
                                  annotator=re.findall(r"[A-Za-zÀ-ÿ_]+", str(r.get("annotator") or ""))))
     out = Cells(roots)
     out.rows = rows if labeled else None
@@ -786,7 +798,7 @@ def update_in_progress(history, rows, today):
 def check(rows, notes=None, off=(), history=None, today=None):
     """the issues: list of dicts (check, key, cell, tab, text, who); a check that could not run appends a line to
     `notes`; checks in `off` that cost a query (not_in_seatable, status_vs_seatable, incomplete_label,
-    stale_in_progress) are not run (the caller drops the rest). history = the 'in progress' history (update_in_progress)
+    annotator_missing, stale_in_progress) are not run (the caller drops the rest). history = the 'in progress' history (update_in_progress)
     for stale_in_progress; today = the check's date"""
     today = today or datetime.datetime.now(datetime.timezone.utc).date()
     out = []
@@ -937,7 +949,7 @@ def check(rows, notes=None, off=(), history=None, today=None):
                                      f"({(today - edited).days} days ago)"))
 
     # done on the sheet, but no SeaTable row on the cell (David 2026-11-24); every cell, also one on a single row
-    if all(k in off for k in ("not_in_seatable", "status_vs_seatable", "incomplete_label")):
+    if all(k in off for k in ("not_in_seatable", "status_vs_seatable", "incomplete_label", "annotator_missing")):
         return out  # every SeaTable check turned off: no SeaTable query, no CAVE call
     st_cells, note = seatable_cells(c, t)
     if st_cells is None:
@@ -988,13 +1000,24 @@ def check(rows, notes=None, off=(), history=None, today=None):
     # SeaTable label less complete than the other rows of its type (David 2026-12-09), for cells on the sheet only:
     # the rest of aedes_main (central brain) is not this sheet's business
     st_rows = getattr(st_cells, "rows", None)
-    if "incomplete_label" in off:
+    if "incomplete_label" in off and "annotator_missing" in off:
         return out
     if st_rows is None:
         if isinstance(st_cells, Cells) and notes is not None:
-            notes.append("SeaTable's label columns could not be read, so the incomplete-label check was skipped")
+            notes.append("SeaTable's label and people columns could not be read, so the incomplete-label and "
+                         "missing-annotator checks were skipped")
         return out
-    for m in incomplete_labels(st_rows):
+    # a SeaTable row with a proofreader and no annotator (David 2026-12-29: whoever adds a row puts their initials
+    # as annotator, and as proofreader too if they also proofread it), for cells on the sheet only
+    for r in (st_rows if "annotator_missing" not in off else ()):
+        g = by_cell.get(r["root"])
+        if not g or r["annotator"] or not r.get("proofreader"):
+            continue
+        out.append(dict(check="annotator_missing", key=f"annotator_missing|{r['serial']}", cell=r["root"],
+                        tab=", ".join(sorted({x["tab"] for x in g})), who="; ".join(r["proofreader"]),
+                        text=f"{r['root']}: SeaTable row {r['serial']} has proofreader "
+                             f"'{', '.join(r['proofreader'])}' but no annotator"))
+    for m in (incomplete_labels(st_rows) if "incomplete_label" not in off else ()):
         r, g = m["row"], by_cell.get(m["row"]["root"])
         if not g:
             continue
