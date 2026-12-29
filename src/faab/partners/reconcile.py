@@ -239,7 +239,10 @@ def retitle(wb, B, rows, hdr, drop):
         mine = [y for y in rows if y["tab"] == tab and hdr[(tab, y["row"])] == h]
         n_dn = sum(1 for y in mine if below(y))
         n = len(mine) - n_dn
-        t = s(wb[tab].cell(h - 1, 1).value) if h > 1 else ""
+        tr = h - 1  # the title row: above the header, above the block's 'inclusion criteria: ...' row when it has one (2026-12-29)
+        while tr > 1 and s(wb[tab].cell(tr, 1).value).startswith("inclusion criteria:"):
+            tr -= 1
+        t = s(wb[tab].cell(tr, 1).value) if tr >= 1 else ""
         if not re.search(rf"\b{n} cells\b", t):
             continue
         t2 = re.sub(rf"\b{n} cells\b", f"{n - k} cells", t, count=1)
@@ -249,7 +252,7 @@ def retitle(wb, B, rows, hdr, drop):
             if left:
                 t2 = re.sub(rf"\b({n - k} cells\b)", rf"\1 (+ {left} now below the criteria, noted, at the bottom)", t2, count=1)
         if t2 != t:
-            B.put(tab, h - 1, 1, t2, f"block title: {n} -> {n - k} cells after collapsing")
+            B.put(tab, tr, 1, t2, f"block title: {n} -> {n - k} cells after collapsing")
 
 
 ROW_POINTER = re.compile(r"^(duplicate( target)? of|merged into)\s+(\w+ )?(r|row )\d+\.?$", re.I)

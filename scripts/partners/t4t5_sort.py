@@ -63,7 +63,7 @@ from faab.clients.cave import client as cave_client, throttle
 from faab.config import DATA, TMP, fig
 from faab.partners import home_column as HC
 from faab.partners.reconcile import renumber_refs
-from faab.partners.sheet import cell_text as s, utc_stamp
+from faab.partners.sheet import RULES_PREFIX, cell_text as s, utc_stamp
 
 _here = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("hop_in2_block", os.path.join(_here, "hop_in2_block.py"))
@@ -93,6 +93,7 @@ NOTE_DIST = ("note: distance from PR group 1 column (far-right column, 2026-11-1
              "there, across the layers - in columns (medulla 5.5 um, the spacing of neighboring R7 terminals; the other "
              "neuropils scaled to the same number of columns). Blank = no such synapses in the right optic lobe. "
              "'putative L# (... confidence)' notes on T4T5-2 rows = the cell's call on the LMCs tab.")
+ANCHOR = os.path.join(DATA, "prg1_anchor_targets.txt")  # root_id_orig of the target rows that define the home column
 PATH_THR = 3  # synapses per connection, as for PR group 1's paths
 PATH_FILL = "FFCCE8F8"  # light tint of Okabe-Ito sky blue (#56B4E9)
 PATH_TXT1 = ("rows on a photoreceptor path first (column A light blue: any PR -> a cell -> this cell -> T4/T5 candidate, "
@@ -115,6 +116,40 @@ PRS_RX = re.compile(r"^on photoreceptor paths to the \d+ PRg1toT4T5")
 
 faces = HC.faces  # the home-column geometry lives in faab.partners.home_column (shared, 2026-11-25)
 thickness_dir = HC.thickness_dir
+
+# one 'inclusion criteria: ...' row per block, between its title and its header (David 2026-12-29: "Under each
+# heading (T4T5, T4T5-1, etc) but before the column headers, add a brief summary of the rules for selecting these
+# cells"; "Rather than 'rules' make it 'inclusion criteria'"); written afresh at every sort, so the wording follows
+# this table. The T4T5s tab gets one such line in A2, under its title ("add the same for the T4T5s tab so it is clear
+# what the criteria are for the T4T5s somewhere"); its wording is scripts/sheets/t4t5_tab.py's pool rule.
+T4T5S_CRITERIA = ("a right optic lobe cell with at least half of its output synapses in the lobula plate and more "
+                  "inputs in the medulla and lobula than in the lobula plate (35-50% of outputs in the lobula plate, "
+                  "with at least 20 outputs = low confidence), or a cell labeled T4 / T5 in SeaTable; putative T4 = "
+                  "more inputs in the medulla than in the lobula, putative T5 = the reverse")
+RULES = {
+    "hop3": "a T4/T5 cell of the T4T5s tab (most outputs in the lobula plate; inputs in the medulla = T4, in the lobula "
+            "= T5) that a PR group 1 photoreceptor reaches through two other cells (a PR+1 cell, then a PR+2 cell), "
+            "nsyn >= 3 at each of the three connections; rows by distance from the PR group 1 column",
+    "in1": "any cell with nsyn >= 3 onto at least one T4T5 cell (an input of a target), or on a photoreceptor path to "
+           "one (column A light blue); PR+1 and PR+2 cells are in their own blocks",
+    "in2": "any cell with nsyn >= 3 onto at least one T4T5-1 cell (the wide-field T4T5-1 cells named in the heading are "
+           "not followed), or on a photoreceptor path (column A light blue); not listed elsewhere on this tab{limit}",
+    "hop1": "nsyn >= 3 from a PR group 1 photoreceptor and nsyn >= 3 onto a PR+2 cell",
+    "hop2": "nsyn >= 3 from a PR+1 cell and nsyn >= 3 onto a T4T5 cell; Tm-sized cells inside the right optic lobe",
+    "low_in1": "as T4T5-1, for very large cells (>= 1.5 mm of cable, or >= 15% of it outside the right optic lobe); proofread last",
+    "low_in2": "as T4T5-2, for very large cells (>= 1.5 mm of cable, or >= 15% of it outside the right optic lobe); proofread last",
+    "low_path": "as PR+1 / PR+2, for very large cells (>= 1.5 mm of cable, or >= 15% of it outside the right optic lobe)",
+    "dropped": "a cell taken out of the targets because it is not a T4/T5, with those of its input cells that people "
+               "worked on; kept for the record, not part of the blocks above",
+}
+
+
+def header_row(ws, b, width):
+    """the block's header row: the first row under its title that names xyz (a 'rules: ...' row may sit between)"""
+    for r in range(b["first"] + 1, min(b["first"] + 3, b["last"]) + 1):
+        if "xyz" in {s(ws.cell(r, j).value) for j in range(1, width + 1)}:
+            return r
+    return b["first"] + 1
 
 
 def lmc_calls(wb):
@@ -207,7 +242,14 @@ def main():
     ap.add_argument("--targets-block-top", action="store_true",
                     help="move the block of the target T4/T5 cells (PR+3) to the top of the tab, above T4T5-1, and "
                          "title it T4T5 (David 2026-12-08); the rows keep hop PR+3")
+    ap.add_argument("--new-fill", default="", metavar="AARRGGBB",
+                    help="fill the status cell of the rows this run adds (a one-off highlight, David 2026-12-29; "
+                         "their column A is the path's light blue)")
+    ap.add_argument("--t4t5-2-max-cols", type=float, default=None,
+                    help="the distance limit membership_check.py uses for new T4T5-2 rows: named in the block's rules row")
     a = ap.parse_args()
+    limit_txt = (f"; new cells are added only within {a.t4t5_2_max_cols:g} columns of the PR group 1 column"
+                 if a.t4t5_2_max_cols is not None else "")
     stamp = utc_stamp()
     wb = openpyxl.load_workbook(a.book)
     ws = wb[a.tab]
@@ -220,9 +262,10 @@ def main():
     for b in blocks:
         if b["kind"] in ("preamble", "notes"):
             continue
-        h = b["first"] + 1
+        h = header_row(ws, b, width0)
         names = [s(ws.cell(h, j).value) for j in range(1, width0 + 1)]
         hdr_of[id(b)] = (h, {n: j for j, n in enumerate(names, 1) if n}, names)
+    data0 = lambda b: hdr_of[id(b)][0] + 1  # noqa: E731  (a block's first data row)
 
     def root_at(b, r):
         cols = hdr_of[id(b)][1]
@@ -232,15 +275,22 @@ def main():
     sort_blocks = [b for b in blocks if b["kind"] in KIND_HOP]
     path_ids = {k: set() for k in ("hop1", "hop2", "hop3")}
     tab_all, cell_rows, lp_rows = set(), [], []
+    # the home-column lines stay on the first targets (data/prg1_anchor_targets.txt: their rows' root_id_orig) since
+    # the T4T5 block takes every T4T5s cell with a PR group 1 path (2026-12-29): those spread over ~15 columns, and
+    # the line through all of them would move every 'distance from PR group 1 column' in the workbook
+    anchor_orig = set(IDS.findall(open(ANCHOR).read())) if os.path.exists(ANCHOR) else set()
+    anchor_ids = set()
     for b in blocks:
         if id(b) not in hdr_of:
             continue
         cols = hdr_of[id(b)][1]
-        for r in range(b["first"] + 2, b["last"] + 1):
+        for r in range(data0(b), b["last"] + 1):
             root, hop = root_at(b, r), s(ws.cell(r, 1).value)
             if not IDS.fullmatch(root):
                 continue
             tab_all.add(root)
+            if b["kind"] == "hop3" and "root_id_orig" in cols and s(ws.cell(r, cols["root_id_orig"]).value) in anchor_orig:
+                anchor_ids.add(root)
             if b["kind"] in path_ids:
                 path_ids[b["kind"]].add(root)
             if b["kind"] in KIND_HOP and hop == KIND_HOP[b["kind"]]:
@@ -333,7 +383,11 @@ def main():
     ppr = syn(pr_written, [str(k) for k in role1]) if pr_written else None
 
     # ---- the home-column lines (faab.partners.home_column; saved for home_column_sort.py and the axis link)
-    lines, col_um = HC.build(ch_la, ch_me, tin, tout)
+    anc = set(now(anchor_ids))
+    if anc:
+        print(f"home-column lines from the {len(anchor_ids)} anchor targets of {len(path_ids['hop3'])} (data/prg1_anchor_targets.txt)", flush=True)
+    lines, col_um = HC.build(ch_la, ch_me, tin[tin.post_root.isin(list(anc))] if anc else tin,
+                             tout[tout.pre_root.isin(list(anc))] if anc else tout)
     # directions of the LA / LO / LOP lines from their own layers (2026-11-25: the mesh rule ran along the LO layer)
     def layer_pts(df, side, L):
         P = df[[f"{side}_x", f"{side}_y", f"{side}_z"]].to_numpy(float) * VOX
@@ -434,7 +488,7 @@ def main():
 
     # ---- moves out of LOW PRIORITY (rows on a path), duplicates of a main-block row dropped when they add nothing
     blk = {b["kind"]: b for b in blocks if b["kind"] in ("in1", "in2", "hop1", "hop2")}
-    cells_in = {k: {y for r in range(b["first"] + 2, b["last"] + 1) for y in cur.get(root_at(b, r), [])} for k, b in blk.items()}
+    cells_in = {k: {y for r in range(data0(b), b["last"] + 1) for y in cur.get(root_at(b, r), [])} for k, b in blk.items()}
     target_of, drop = {}, set()
     for x in cell_rows:
         if x["b"]["kind"] in MAIN_OF and x["on_path"]:
@@ -452,7 +506,7 @@ def main():
         live = set(cur.get(src["root"], []))
         if not live & cells_in[k]:
             continue
-        twin = next(q for q in range(b["first"] + 2, b["last"] + 1) if set(cur.get(root_at(b, q), [])) & live)
+        twin = next(q for q in range(data0(b), b["last"] + 1) if set(cur.get(root_at(b, q), [])) & live)
         tcols, scols = hdr_of[id(b)][1], src["cols"]
         mine_n = {p.strip().lower() for p in re.split(r";\s*", s(ws.cell(r, scols["notes"]).value)) if p.strip()} if "notes" in scols else set()
         twin_n = {p.strip().lower() for p in re.split(r";\s*", s(ws.cell(twin, tcols["notes"]).value)) if p.strip()} if "notes" in tcols else set()
@@ -556,7 +610,7 @@ def main():
         if kind in ("preamble", "notes") or id(b) not in hdr_of:
             body = [("old", r) for r in range(b["first"], b["last"] + 1)]
         else:
-            own = [r for r in range(b["first"] + 2, b["last"] + 1) if r not in target_of and r not in drop]
+            own = [r for r in range(data0(b), b["last"] + 1) if r not in target_of and r not in drop]
             incoming = sorted(r for r, k in target_of.items() if k == kind)
             if kind in ("in1", "in2", "low_in1", "low_in2"):
                 data = [r for r in own if s(ws.cell(r, 1).value) == KIND_HOP[kind]]
@@ -570,7 +624,10 @@ def main():
                     it[0] == "old" and s(ws.cell(it[1], 1).value) in ("T4T5-1", "T4T5-2", "PR+1", "PR+2") for it in rows_):
                 print(f"  block '{s(ws.cell(b['first'], 1).value)[:60]}' is empty now: removed", flush=True)
                 continue
-            body = [("old", b["first"]), ("old", b["first"] + 1)] + rows_
+            body = [("old", b["first"])]
+            if kind in RULES:  # the block's inclusion criteria row, written afresh (an earlier one is not copied)
+                body.append(("rules", f"{RULES_PREFIX} " + RULES[kind].format(limit=limit_txt), b["first"]))
+            body += [("old", hdr_of[id(b)][0])] + rows_
         if plan and plan[-1][0] != "blank":
             plan.append(("blank",))
         kept_blocks.append(b)
@@ -598,7 +655,7 @@ def main():
             cell._style = copy.copy(blank[j - 1])
     for r in list(ws.row_dimensions):
         ws.row_dimensions[r].height = None
-    new_of, r, n_moved = {}, 0, 0
+    new_of, r, n_moved, n_rules = {}, 0, 0, 0
     for item in plan:
         r += 1
         if item[0] == "old":
@@ -614,16 +671,38 @@ def main():
                     cell.hyperlink.ref = cell.coordinate
             if o in heights:
                 ws.row_dimensions[r].height = heights[o]
+        elif item[0] == "rules":  # in the title row's style, italic instead of bold
+            for j, (_, st, _) in enumerate(snap_rows[item[2]], 1):
+                ws.cell(r, j)._style = copy.copy(st)
+            c1 = ws.cell(r, 1)
+            c1.value = item[1]
+            c1.font = Font(name=c1.font.name, size=c1.font.size, bold=False, italic=True, color=c1.font.color)
+            n_rules += 1
         elif item[0] == "new":
             d = item[1]
             W, names = writers[d["_kind"]]
             W.row(r, d, names=names)
+            if a.new_fill and "status" in names:  # column A of these rows is the path's light blue: the status cell only
+                ws.cell(r, names.index("status") + 1).fill = PatternFill("solid", fgColor=a.new_fill)
             ws.cell(r, 1).fill = PatternFill("solid", fgColor=PATH_FILL)
             cell = ws.cell(r, dc)
             cell.value = round(d["_dist"], 1) if not np.isnan(d["_dist"]) else None
             B.log.append(dict(tab=a.tab, row=r, column="row", old="", new=d["root_id_curr"], why=f"added to {d['hop']}: on a photoreceptor path"))
     for o in drop:
         new_of[o] = 0
+    # the path's light blue belongs to column A only: anywhere else on a data row it is a stray copy of a pattern
+    # row's style (2026-12-29: 1,266 new rows carried it in the distance column) and is cleared
+    n_stray = 0
+    for rr_ in range(1, r + 1):
+        if not IDS.fullmatch(s(ws.cell(rr_, 7).value)) and not IDS.fullmatch(s(ws.cell(rr_, 6).value)):
+            continue
+        for j in range(2, width + 1):
+            cc = ws.cell(rr_, j)
+            if cc.fill is not None and cc.fill.fill_type == "solid" and cc.fill.fgColor.rgb == PATH_FILL:
+                cc.fill = PatternFill(fill_type=None)
+                n_stray += 1
+    if n_stray:
+        print(f"light blue cleared from {n_stray} cells outside column A", flush=True)
     renumber_refs(wb, B, {a.tab: new_of}, why="rows moved (T4T5 order)")
 
     # ---- titles: cell counts and the order clause
@@ -638,10 +717,11 @@ def main():
         if b["kind"] not in COUNTED:
             continue
         want = COUNTED[b["kind"]]
-        rows_b = [q for q in range(b["first"] + 2, b["last"] + 1) if s(ws.cell(q, 1).value) in (want if isinstance(want, tuple) else (want,))]
+        h2 = header_row(ws, b, width0)
+        rows_b = [q for q in range(h2 + 1, b["last"] + 1) if s(ws.cell(q, 1).value) in (want if isinstance(want, tuple) else (want,))]
         # rows the membership step noted 'now below block criteria' are the title's '(+ k now below the criteria ...)',
         # not part of its 'N cells' (2026-11-24: counting them too turned '99 cells (+ 4 ...)' back into '103 cells (+ 4 ...)')
-        nc = next((j for j in range(1, width0 + 1) if s(ws.cell(b["first"] + 1, j).value) == "notes"), None)
+        nc = next((j for j in range(1, width0 + 1) if s(ws.cell(h2, j).value) == "notes"), None)
         n_dn = sum(1 for q in rows_b if nc and "now below block criteria" in s(ws.cell(q, nc).value))
         n = len(rows_b) - n_dn
         t0 = t = s(ws.cell(b["first"], 1).value)
@@ -721,6 +801,24 @@ def main():
             near.append(g)
     B.touched.add("PRs")
 
+    # ---- T4T5s tab: its inclusion criteria in A2, the free row under the tab title (no row moves)
+    if "T4T5s" in wb.sheetnames:
+        wt = wb["T4T5s"]
+        a1, a2 = s(wt.cell(1, 1).value), s(wt.cell(2, 1).value)
+        txt = f"{RULES_PREFIX} {T4T5S_CRITERIA}"
+        free = (not a2 or a2.startswith(RULES_PREFIX)) and not any(s(wt.cell(2, j).value) for j in range(2, wt.max_column + 1))
+        if a1.startswith(">>>") and free:
+            if a2 != txt:
+                c2 = wt.cell(2, 1)
+                c2.value = txt
+                c2._style = copy.copy(wt.cell(1, 1)._style)
+                c2.font = Font(name=c2.font.name, size=c2.font.size, bold=False, italic=True, color=c2.font.color)
+                B.log.append(dict(tab="T4T5s", row=2, column="A", old=a2, new=txt, why="inclusion criteria under the tab title"))
+                B.touched.add("T4T5s")
+                print("T4T5s: inclusion criteria written in A2", flush=True)
+        else:
+            print("T4T5s: row 2 is not free under a '>>>' title; inclusion criteria NOT written", flush=True)
+
     # ---- outputs
     full = os.path.join(TMP, f"{stamp}_t4t5_sort_full.xlsx")
     wb.save(full)
@@ -741,7 +839,7 @@ def main():
             print("  " + "\t".join(z))
     print(f"PRs tab: {marked} groups with photoreceptors on these paths marked; {len(near)} within {PRS_NEAR:g} columns "
           f"(light blue): {sorted(near, key=int)}")
-    print(f"rows moved {n_moved}; distance column {openpyxl.utils.get_column_letter(dc)}; per-cell table {out}")
+    print(f"rows moved {n_moved}; rules rows written {n_rules}; distance column {openpyxl.utils.get_column_letter(dc)}; per-cell table {out}")
     print(f"full workbook {full}")
 
 

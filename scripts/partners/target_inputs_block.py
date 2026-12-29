@@ -285,10 +285,13 @@ class Writer:
             else:
                 val = s(val) or None
             cell = self.ws.cell(r, j, val)
-            if src:
-                cell._style = copy.copy(self.wb[src["tab"]].cell(src["row"], src_col(src["cols"], n) or 1)._style)
+            # a column the source row's tab does not have, or this tab's plain row cannot place, takes the plain row's
+            # style of the SAME column (until 2026-12-29 column 1's: a path row's light blue landed in other columns)
+            sc = src_col(src["cols"], n) if src else None
+            if sc:
+                cell._style = copy.copy(self.wb[src["tab"]].cell(src["row"], sc)._style)
             else:
-                cell._style = copy.copy(self.plain_styles[src_col(self.tab_cols, n) or 1])
+                cell._style = copy.copy(self.plain_styles.get(src_col(self.tab_cols, n) or j, self.plain_styles[1]))
             if solid(cell) and cell.fill.fgColor.rgb == HL:
                 cell.fill = PatternFill(fill_type=None)
             if isinstance(val, datetime.datetime):

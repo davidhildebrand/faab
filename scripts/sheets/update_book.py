@@ -25,6 +25,13 @@ goes to tmp/<stamp>_update_<step>.log; the summaries and the exports
 (figures/sheets/<stamp>_FAABopticlobetargets-<tab>.xlsx) are printed.
 Usage: update_book.py BACKUP.xlsx [--edits E.json] [--add-inputs | --add-in2] [--no-t4t5-sort] [--add-t4t5s IDS.txt]
        [--t4t5-block-top] [--home-sort T4T5s ... [--targets-first | --targets-up]] [--renumber-prs [--renumber-also 55 58 71]] [--clear-fill FFD9EAD3 ...]
+Since 2026-12-29 (David: "rebuild the PR+3 targets from the census"; "Going forward, let's use full sets"): the
+membership step runs with --census-targets (every T4T5s cell with a PR group 1 path is a target; the T4T5 block sorted
+by distance) and --t4t5-2-max-cols 5 (new T4T5-2 rows only within 5 columns of the PR group 1 column), and runs a
+second time when T4T5-1 gained rows (T4T5-2's seeds are the T4T5-1 rows); the T4/T5 sort writes each block's
+'inclusion criteria: ...' row and the T4T5s tab's (A2); scripts/sheets/t4t5_priority.py is the last step (pale pink
+status cells of the top NEW T4T5-2 rows; its PRg1toT4T5 export replaces the sync's). --new-fill AARRGGBB marks the rows
+an update adds to PRg1toT4T5 (column A and the status cell; one-off).
 --clear-fill (2026-12-05, one-off): the sync removes these fill colors from the tracking tabs (not SynCutouts).
 --hold-status is the default since 2026-12-18: a worked status that differs from SeaTable's stays as typed (proofreaders
 update both, the bot asks which is right); --no-hold-status copies SeaTable's status as before."""
@@ -86,6 +93,21 @@ def main():
     ap.add_argument("--r7-link", default="", help="with --r7-candidates: the link on the subtable's title line")
     ap.add_argument("--renumber-also", nargs="+", default=[], metavar="N",
                     help="with --renumber-prs: these worked-on groups too, unless a SeaTable note names their number")
+    ap.add_argument("--census-targets", action=argparse.BooleanOptionalAction, default=True,
+                    help="membership_check.py: every T4T5s cell with a PR group 1 path joins the T4T5 (PR+3) block "
+                         "(David 2026-12-29: \"rebuild the PR+3 targets from the census\"; ON AT EVERY UPDATE, his "
+                         "choice the same day; --no-census-targets leaves the block alone)")
+    ap.add_argument("--hold-target-inputs", action="store_true",
+                    help="with --census-targets: the other blocks' rules do not count the targets added in this run")
+    ap.add_argument("--new-fill", default="", metavar="AARRGGBB",
+                    help="fill column A and the status cell of the rows this update adds to PRg1toT4T5 (membership and "
+                         "the T4/T5 sort; one-off highlight)")
+    ap.add_argument("--t4t5-2-max-cols", type=float, default=5.0,
+                    help="membership_check.py: cells farther than this many columns from the PR group 1 column are not "
+                         "ADDED to T4T5-2 (rows the block has stay); the block's rules row names the limit. 5 columns "
+                         "is David's choice of 2026-12-29 (of 4 / 5 / 6 / none)")
+    ap.add_argument("--no-priority", action="store_true",
+                    help="skip scripts/sheets/t4t5_priority.py (the pale pink status cells of the top NEW T4T5-2 rows)")
     ap.add_argument("--hold-status", action=argparse.BooleanOptionalAction, default=True,
                     help="seatable_sync.py leaves a worked status that differs from SeaTable's as typed (the bot asks "
                          "the people which is right; David 2026-12-13). ON BY DEFAULT since 2026-12-18 (David: "
@@ -103,16 +125,30 @@ def main():
             book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
             export = ["--export", *dict.fromkeys(a.export + ["PRg1toT4T5"])]
     if not a.no_membership:  # every update (David 2026-11-21): block membership follows connectivity
-        out = run("membership", [os.path.join(HERE, "membership_check.py"), book, "--apply"], stamp)
+        m_args = ((["--census-targets"] if a.census_targets else [])
+                  + (["--hold-target-inputs"] if a.hold_target_inputs else [])
+                  + (["--new-fill", a.new_fill] if a.new_fill else [])
+                  + (["--t4t5-2-max-cols", str(a.t4t5_2_max_cols)] if a.t4t5_2_max_cols is not None else []))
+        out = run("membership", [os.path.join(HERE, "membership_check.py"), book, "--apply"] + m_args, stamp)
         book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
         tabs_m = re.search(r"changed tabs: ?(.*)", out).group(1).split()
+        grew = re.search(r"^\s+T4T5-1\s+rows\s+\d+\s+removed\s+\d+\s+moved\s+\d+\s+added\s+([1-9]\d*)", out, re.M)
+        if grew and not a.hold_target_inputs:
+            # T4T5-2's seeds are the T4T5-1 ROWS, so the cells that feed the T4T5-1 rows just added join one pass
+            # later (David 2026-12-29: "We will want to update T4T5-2"): a second pass whenever T4T5-1 grew
+            out = run("membership_pass2", [os.path.join(HERE, "membership_check.py"), book, "--apply"] + m_args, stamp)
+            book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
+            tabs_m = list(dict.fromkeys(tabs_m + re.search(r"changed tabs: ?(.*)", out).group(1).split()))
         export = ["--export", *dict.fromkeys(a.export + (export[1:] if export else []) + tabs_m)] if tabs_m or export else export
     if not a.no_t4t5_sort:  # every update (David 2026-11-12): spatial order + putative-LMC notes of the T4T5 blocks
         out = run("t4t5_sort", [os.path.join(SCRIPTS, "partners", "t4t5_sort.py"), "--book", book]
-                  + (["--targets-block-top"] if a.t4t5_block_top else []), stamp)
+                  + (["--targets-block-top"] if a.t4t5_block_top else [])
+                  + (["--new-fill", a.new_fill] if a.new_fill else [])
+                  + (["--t4t5-2-max-cols", str(a.t4t5_2_max_cols)] if a.t4t5_2_max_cols is not None else []), stamp)
         book = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
         # the sort marks PR groups too; keep the tabs earlier steps (membership) changed
-        export = ["--export", *dict.fromkeys((export[1:] if export else a.export) + ["PRg1toT4T5", "PRs"])]
+        # T4T5s too since 2026-12-29: the sort keeps its inclusion criteria line (the sync skips a tab that is unchanged)
+        export = ["--export", *dict.fromkeys((export[1:] if export else a.export) + ["PRg1toT4T5", "PRs", "T4T5s"])]
         lines = re.search(r"home-column lines saved: (\S+\.json)", out)
     if a.add_t4t5s:  # 2026-12-19: PRg1toT4T5 cells labeled T4 / T5 added to the T4T5s tab, placed by distance
         args = [os.path.join(HERE, "t4t5s_add.py"), book, a.add_t4t5s]
@@ -159,7 +195,13 @@ def main():
     if a.r7_candidates:
         args += ["--r7-candidates", os.path.abspath(a.r7_candidates), "--r7-link", a.r7_link]  # the sync marks PRs as changed
     args.append("--hold-status" if a.hold_status else "--no-hold-status")
-    run("seatable_sync", args, stamp)
+    out = run("seatable_sync", args, stamp)
+    if not a.no_priority:
+        # every update (David 2026-12-22; wired in 2026-12-29: "The pink NEW targets should definitely be updated based
+        # on the new entries"): the top NEW T4T5-2 rows by nsyn_out get the pale pink status cell, on the sync's
+        # workbook; its PRg1toT4T5 export replaces the sync's
+        full = re.search(r"full workbook (\S+\.xlsx)", out).group(1)
+        run("t4t5_priority", [os.path.join(HERE, "t4t5_priority.py"), full], stamp)
 
 
 if __name__ == "__main__":

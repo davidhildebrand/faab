@@ -31,13 +31,27 @@ What happens (David 2026-11-21):
     large are not added (reported);
   - PRg1hop2 blocks: a hop-1 cell that now qualifies gets a new block (before the tab's notes); a block whose hop-1
     cell no longer qualifies stays, its rows handled as rows below the criteria, its title noted.
+--census-targets (David 2026-12-29: "rebuild the PR+3 targets from the census"; "Going forward, let's use full sets".
+The first targets were the ones found among an early list of 411 candidates, nearly all second-layer cells and far
+from the PR group 1 column): every cell of the T4T5s tab
+with a PR group 1 path joins the T4T5 (PR+3) block: PR group 1 photoreceptor -> a cell (>= 3; not a photoreceptor,
+not glia, not a T4T5s cell) -> a cell (>= 3; the same exclusions, and not one that feeds >= 40 T4T5s cells) -> the T4T5s
+cell (>= 3). The block's existing rows stay as they are; new rows follow them, closest to the PR group 1 column first
+(the T4T5s tab's distance). The other blocks' rules then count the new targets too (PR+1 / PR+2 on their paths, T4T5-1
+their inputs) unless --hold-target-inputs. The T4T5 block is ordered by distance, existing rows too, and gets the
+distance column. Reached cells that sit on a T4T5-1 / T4T5-2 / PR+1 / PR+2 row move to the T4T5 block with their row.
+--new-fill RGB fills column A and the status cell of the rows this run adds to PRg1toT4T5 (one-off highlight).
+--t4t5-2-max-cols N: cells farther than N columns from the PR group 1 column are not ADDED to T4T5-2 (rows the
+block has stay). T4T5-2 follows new T4T5-1 rows one run later (its seeds are the block's rows): update_book runs
+this step twice with --census-targets.
 Not covered yet: T4T5s (lobula-plate rule) and LMCs (photoreceptor input rule).
 Writes figures/<topic>/<stamp>_membership_<dryrun|changes>.tsv (one line per row decision / added cell); with --apply
 also tmp/<stamp>_membership_full.xlsx and prints 'full workbook <path>' and 'changed tabs: ...'. Read-only CAVE.
-Usage: membership_check.py BOOK.xlsx [--apply]"""
+Usage: membership_check.py BOOK.xlsx [--apply] [--census-targets [--hold-target-inputs]] [--new-fill AARRGGBB]"""
 import collections
 import copy
 import datetime
+import glob
 import importlib.util
 import os
 import re
@@ -47,11 +61,13 @@ import time
 
 import openpyxl
 import pandas as pd
+from openpyxl.styles import PatternFill
 
-from faab import synsnap
+from faab import ol_meshes, synsnap
 from faab.clients.cave import client as cave_client, roots_at_xyz
 from faab.config import TMP, fig
-from faab.partners.sheet import cell_text as s, utc_stamp
+from faab.partners import home_column as HC
+from faab.partners.sheet import cell_text as s, is_rules, utc_stamp
 
 ID = re.compile(r"\d{18}")
 UNTRACKED = {"", "new", "new-dup", "new?"}
@@ -60,6 +76,20 @@ BELOW = re.compile(r"(\d{4}-\d{2}-\d{2}): now below block criteria \(([^)]*)\)")
 LARGE_CABLE, LARGE_OUTSIDE = 1500.0, 0.15
 PATH_FILL = "FFCCE8F8"  # column A of PRg1toT4T5 rows on a photoreceptor path (scripts/partners/t4t5_sort.py)
 TABS = ("PRs", "PRg1hop1", "PRg2hop1", "PRg1hop2", "PRg1toT4T5")
+CENSUS_TAB, CENSUS_WIDE = "T4T5s", 40  # --census-targets: a path cell feeding >= 40 T4T5s cells is wide-field, not followed
+CENSUS_DIST = "distance from PR group 1 column (columns apart)"
+PR3_TITLE = ("T4T5 (the targets = PR+3, 3 connections downstream of the PRs): {n} T4/T5 cells reached from PR group 1 "
+             "through a PR+1 and a PR+2 cell (>= 3 synapses per connection), closest to the PR group 1 column first; "
+             "{n0} came from an earlier candidate list, the others from the T4T5s tab by the same rule (since {day})")
+
+
+def seatable_glia():
+    """current roots SeaTable calls glia or not a neuron (newest fetch in figures/sheets)"""
+    files = sorted(glob.glob(fig("*_seatable_aedes_main.tsv")))
+    if not files:
+        return set()
+    S = pd.read_csv(files[-1], sep="\t", dtype=str, usecols=["root_now", "superclass"]).fillna("")
+    return set(S.root_now[S.superclass.isin(["glia", "not_a_neuron"]) & (S.root_now != "")])
 
 
 def read_tab(ws, tab):
@@ -69,6 +99,8 @@ def read_tab(ws, tab):
         v = [s(x) for x in row]
         if "xyz" in v and ("root_id_curr" in v or "root_id_orig" in v):
             cols, hdr = {h: i for i, h in enumerate(v) if h}, r
+            continue
+        if v and is_rules(v[0]):  # the block's 'rules: ...' row: not its title
             continue
         if cols is None:
             if v and v[0]:
@@ -109,10 +141,12 @@ def ranked(counts, tracked_cells, min_n=1, listed=()):
                   key=lambda kv: (-kv[1], kv[0] not in listed, kv[0] not in tracked_cells, int(kv[0])))
 
 
-def analyze(book):
+def analyze(book, census=False, hold=False, max_cols=None):
     wb = openpyxl.load_workbook(book, read_only=True)
     tabs = {t: read_tab(wb[t], t) for t in TABS if t in wb.sheetnames}
-    allrows = [x for rows in tabs.values() for x in rows if len(re.findall(r"-?\d+(?:\.\d+)?", x["v"].get("xyz", ""))) == 3]
+    crows = read_tab(wb[CENSUS_TAB], CENSUS_TAB) if census and CENSUS_TAB in wb.sheetnames else []
+    allrows = [x for rows in list(tabs.values()) + [crows] for x in rows
+               if len(re.findall(r"-?\d+(?:\.\d+)?", x["v"].get("xyz", ""))) == 3]
     for x, r in zip(allrows, roots_at_xyz([x["v"]["xyz"] for x in allrows])):
         if r:
             x["now"] = str(int(r))
@@ -152,7 +186,10 @@ def analyze(book):
     in1 = [x for x in t5 if hop(x) == "T4T5-1"]
     t2title = next((x["title"] for x in t5 if hop(x) == "T4T5-2" and x["title"].startswith("T4T5-2")), "")
     excl = {now_of(i) for i in ID.findall(t2title.split("EXCLUDED", 1)[-1].split("T4T5-1_root_id")[0])}
-    cab = [first_int(x["v"].get("cable_um")) for x in in1 if first_int(x["v"].get("cable_um"))]
+    # the size scale = the median cable of the T4T5-1 rows people worked on (2026-12-29: with 619 unproofread cells
+    # added to the block, many of them short fragments, the median over ALL rows fell so far that 170 cells counted as
+    # wide-field and 162 existing T4T5-2 rows lost their seed; until then all but one row were worked on)
+    cab = [first_int(x["v"].get("cable_um")) for x in in1 if first_int(x["v"].get("cable_um")) and tracked(x)]
     wide = {cell(x) for x in in1 if cab and first_int(x["v"].get("cable_um")) >= 3 * statistics.median(cab)}
     seeds = {cell(x) for x in in1} - excl - wide
     # the tab's other cells one connection upstream of a target: the wide-field T4T5-1 cells and the PR+2 cells. A
@@ -190,23 +227,69 @@ def analyze(book):
     E2 = snap.edges(pre=[int(i) for i in (X | xrows | set(new_h1)) - pre1], when=when, client=client)
     for e in E2.itertuples():
         out_n[str(e.pre)][str(e.post)] = int(e.n)
+    # --census-targets: T4T5s-tab cells with a PR group 1 path (see the module docstring) join the targets
+    new_targets, cpath, Xc, census_rep, move_rows, cdist = set(), {}, set(), [], {}, None
+    if census:
+        cen = {}
+        for x in crows:
+            cen.setdefault(cell(x), x)
+        all_prs = {cell(x) for x in tabs["PRs"]}
+        glia = seatable_glia()
+        Xc = {x for x in X if x not in all_prs and x not in glia and x not in cen}
+        ycand = {c for x in Xc for c, n in out_n.get(x, {}).items() if n >= THR} - all_prs - glia - set(cen)
+        Ey = snap.edges(pre=[int(i) for i in ycand if i not in out_n], when=when, client=client)
+        for e in Ey.itertuples():
+            out_n[str(e.pre)][str(e.post)] = int(e.n)
+        fed = {y: {t: n for t, n in out_n.get(y, {}).items() if n >= THR and t in cen} for y in ycand}
+        wide_y = {y for y, f in fed.items() if len(f) >= CENSUS_WIDE}
+        for y, f in fed.items():
+            if y not in wide_y:
+                for t, n in f.items():
+                    cpath.setdefault(t, []).append((y, n))
+        # a reached cell that sits on a T4T5-1 / T4T5-2 / PR+1 / PR+2 row already (a T4/T5 that feeds a target or a
+        # T4T5-1 cell): its row MOVES to the T4T5 block with everything typed on it (a target is listed as a target,
+        # as the other blocks' rules have it); on any other row of the tab it stays where it is
+        movable = {cell(x): x for x in t5 if hop(x) in ("T4T5-1", "T4T5-2", "PR+1", "PR+2")}
+        on_tab = {cell(x) for x in t5}
+        cand = set(cpath) - targets - not_t
+        move_rows = {t: movable[t] for t in cand if t in movable}
+        elsewhere = sorted((cand & on_tab) - set(move_rows))
+        new_targets = cand - set(elsewhere)
+        census_rep.append(f"PR+3 from the {CENSUS_TAB} tab: {len(cen)} cells; PR group 1 -> {len(Xc)} cells -> "
+                          f"{sum(1 for y, f in fed.items() if f and y not in wide_y)} cells ({len(wide_y)} wide-field left "
+                          f"out) -> {len(cpath)} {CENSUS_TAB} cells; targets already {len(set(cpath) & targets)} of "
+                          f"{len(targets)}; joining the targets {len(new_targets)}: {len(new_targets) - len(move_rows)} "
+                          f"new to the tab, {len(move_rows)} moved from their T4T5-1 / T4T5-2 / PR+1 / PR+2 row"
+                          + (f"; with a path but on another row of this tab, left there: {', '.join(elsewhere)}" if elsewhere else ""))
+
+        def cdist(t):
+            try:
+                return float(cen[t]["v"].get(CENSUS_DIST, ""))
+            except ValueError:
+                return float("inf")
+    old_targets = set(targets)
+    if not hold:
+        targets = targets | new_targets
     Ein = snap.edges(post=[int(i) for i in targets | seeds | not_t | upstream_other], when=when, client=client)
     in_n = collections.defaultdict(dict)
     for e in Ein.itertuples():
         in_n[str(e.post)][str(e.pre)] = int(e.n)
     n_onto = lambda c, S: max([in_n[t].get(c, 0) for t in S] or [0])  # noqa: E731
     print(f"snapshot caught up to {when:%Y-%m-%d %H:%M} UTC: {len(E) + len(E2)} output edges, {len(Ein)} input edges; "
-          f"{len(targets)} targets, {len(seeds)} T4T5-2 seeds ({len(excl | wide)} wide-field left out)", flush=True)
+          f"{len(targets)} targets, {len(seeds)} T4T5-2 seeds ({len(excl | wide)} wide-field left out: {len(excl)} named, "
+          f"{len(wide - excl)} by cable >= 3 x {statistics.median(cab) if cab else 0:g} um, the median of {len(cab)} worked-on T4T5-1 rows)",
+          flush=True)
 
     A = dict(book=book, when=when, out_n=out_n, in_n=in_n, targets=targets, seeds=seeds, upstream_other=upstream_other,
              own=own, pr_now=pr_now,
              pr_orig_of=pr_orig_of, pr_class=pr_class, now_of=now_of, hop1_U=hop1_U, sel=sel, rows=[], adds=[],
-             blocks=[], titles={})
+             blocks=[], titles={}, census=census, Xc=Xc, reports=list(census_rep), cdist=cdist,
+             orig_of={cell(x): x["v"].get("root_id_orig", "") for x in t5 if hop(x) in ("PR+1", "PR+2")})
     day = f"{when:%Y-%m-%d}"
 
-    def judge(x, block, n_now, ok, rule, extra=None):
+    def judge(x, block, n_now, ok, rule, extra=None, action=None):
         tr = tracked(x)
-        act = "" if ok else ("move down + note" if tr else "remove (untracked)")
+        act = action or ("" if ok else ("move down + note" if tr else "remove (untracked)"))
         A["rows"].append(dict(tab=x["tab"], block=block, row=x["row"], root=cell(x), tracked=tr,
                               nsyn_old=first_int(x["v"].get("nsyn")), nsyn_now=n_now, passes=ok, rule=rule, action=act,
                               x=x, extra=extra or {}))
@@ -259,7 +342,10 @@ def analyze(book):
     for x in t5:
         c, h = cell(x), hop(x)
         lowp = x["title"].startswith("LOW PRIORITY")
-        if h == "PR+1":
+        if move_rows.get(c) is x:  # a T4T5s cell with a PR group 1 path: this row leaves its block for the T4T5 block
+            judge(x, ("LOW PRIORITY " if lowp and h == "T4T5-2" else "") + h, first_int(x["v"].get("nsyn")), False,
+                  f"{CENSUS_TAB} cell on a PR group 1 path: a target", action="move to the T4T5 block (PR+3)")
+        elif h == "PR+1":
             n = max([out_n.get(U, {}).get(c, 0) for U in own] or [0])
             judge(x, "PR+1", n, n >= THR and c in Xp, ">= 3 from a PR group 1 PR, on to a target")
         elif h == "PR+2":
@@ -274,10 +360,15 @@ def analyze(book):
                   ">= 3 onto a T4T5-1 seed, or on a photoreceptor path")
         elif h == "notT4T5-1":
             judge(x, "notT4T5-1", n_onto(c, not_t), True, "recount only")
-    for t in sorted(targets):
+        elif h == "PR+3" and census:  # the block's rows stay as they are; listed so that new targets can join them
+            judge(x, "PR+3", first_int(x["v"].get("nsyn")), True, "target (row kept as it is)")
+    for t in sorted(old_targets):
         if not any(in_n[t].get(y, 0) >= THR for y in Y):
             A.setdefault("reports", []).append(f"PR+3 target {t}: no PR group 1 path at >= 3 synapses per connection now")
-    skip5 = listed | targets | set().union(*pr_now.values())
+    for t in sorted(new_targets, key=lambda t: (cdist(t), int(t))):
+        ys = sorted(cpath[t], key=lambda kv: (-kv[1], int(kv[0])))
+        add("PRg1toT4T5", "PR+3", t, ys[0][1], f"{CENSUS_TAB} cell on a PR group 1 path", dict(ys=ys, moved=move_rows.get(t)))
+    skip5 = listed | targets | new_targets | set().union(*pr_now.values())
     for c in sorted(Xp - skip5):
         add("PRg1toT4T5", "PR+1", c, max(out_n.get(U, {}).get(c, 0) for U in own), "on a PR group 1 path")
     for c in sorted(Y - skip5):
@@ -293,8 +384,43 @@ def analyze(book):
     for t in seeds:
         for c, n in in_n[t].items():
             best2[c] = max(best2[c], n)
-    for c, n in sorted(best2.items(), key=lambda kv: (-kv[1], int(kv[0]))):
-        if n >= THR and c not in skip5 | Y and best1.get(c, 0) < THR:
+    cand2 = [(c, n) for c, n in sorted(best2.items(), key=lambda kv: (-kv[1], int(kv[0])))
+             if n >= THR and c not in skip5 | Y and best1.get(c, 0) < THR]
+    # distance of each T4T5-2 candidate from the PR group 1 column (the T4/T5 sort's measure: the median over its
+    # synapses onto the seeds it feeds with >= 3, from the newest saved home-column lines); --t4t5-2-max-cols N keeps
+    # candidates farther than N columns out of the block (David 2026-12-29: "Perhaps it should be limited by
+    # distance"). Rows the block already has are never taken out by distance.
+    far2 = set()
+    if cand2 and (census or max_cols is not None):
+        try:
+            lines, col_um, meta = HC.load()
+        except FileNotFoundError:
+            lines = None
+        if lines:
+            ids2 = [c for c, _ in cand2]
+            df = snap.synapses(pre=[int(c) for c in ids2], post=[int(t) for t in seeds], when=when, positions=True, client=client)
+            df = df[df.pre_root != df.post_root]
+            pre_s, post_s = df.pre_root.astype(str), df.post_root.astype(str)
+            strong = [in_n[t].get(c, 0) >= THR for c, t in zip(pre_s, post_s)]
+            df = df[strong]
+            P = df[["post_x", "post_y", "post_z"]].to_numpy(float) * HC.VOX
+            df = df.assign(x=P[:, 0], y=P[:, 1], z=P[:, 2], np=ol_meshes.assign(P, HC.LABELS) if len(df) else [])
+            df = df.assign(d=HC.dist_cols(df, lines, col_um), pre=df.pre_root.astype(str))
+            med = df.groupby("pre").d.median()
+            dist2 = {c: (float(med[c]) if c in med.index and med[c] == med[c] else float("nan")) for c in ids2}
+            edges = [2, 3, 4, 5, 6, 8, 10]
+            v = [d for d in dist2.values() if d == d]
+            cum = ", ".join(f"<= {e}: {sum(1 for d in v if d <= e)}" for e in edges)
+            A.setdefault("reports", []).append(
+                f"T4T5-2 candidates (>= 3 onto a T4T5-1 seed, on no row yet): {len(cand2)}; by distance from the PR group 1 "
+                f"column in columns (lines {os.path.basename(meta['path'])}): {cum}, all with a distance {len(v)}, "
+                f"none in the right optic lobe {len(dist2) - len(v)}")
+            if max_cols is not None:
+                far2 = {c for c, d in dist2.items() if d == d and d > max_cols}
+                A["reports"].append(f"T4T5-2: {len(far2)} candidates farther than {max_cols:g} columns are not added "
+                                    f"(--t4t5-2-max-cols); {len(cand2) - len(far2)} added")
+    for c, n in cand2:
+        if c not in far2:
             add("PRg1toT4T5", "T4T5-2", c, n, ">= 3 onto a T4T5-1 seed")
     A["day"] = day
     return A
@@ -461,7 +587,7 @@ def apply(A, out_path):
                         ns = [d["nsyn_now"]]
                     if ns:
                         setv(r, "nsyn", ", ".join(map(str, ns)) if len(ns) > 1 else ns[0])
-            if "notes" in x["cols"]:
+            if "notes" in x["cols"] and d["block"] != "PR+3":  # PR+3 rows are kept exactly as typed
                 txt = (f"nsyn={d['nsyn_now']}" if "no longer qualifies" not in d["rule"]
                        else f"its hop-1 cell no longer qualifies, nsyn={d['nsyn_now']}")
                 new = note_with_below(x["v"].get("notes", ""), day, txt, d["action"] == "move down + note")
@@ -497,9 +623,16 @@ def apply(A, out_path):
                 names = [s(ws.cell(hdr, j).value) for j in range(1, width + 1)]
                 k = max(i for i, nn in enumerate(names) if nn) + 1
                 names = names[:k]
-                plain = next((q for q in rr if not any(TIB.solid(ws.cell(q, j)) for j in range(2, k + 1))), rr[0])
+                # a plain row: no colored cell from column B on (a white fill counts as none; 2026-12-29: every T4T5-1
+                # row carried one, so the block's first row - a path row - served as the pattern)
+                colored = lambda cc: TIB.solid(cc) and cc.fill.fgColor.rgb not in ("FFFFFFFF", "00FFFFFF")  # noqa: E731
+                plain = next((q for q in rr if not any(colored(ws.cell(q, j)) for j in range(2, k + 1))), rr[0])
                 title_r = max(1, hdr - 1)
-                writer_cache[rr[0]] = (TIB.Writer(wb, ws, title_r, hdr, names, plain, x0["cols"]), names)
+                # the Writer's columns count from 1; read_tab's from 0 (until 2026-12-29 the 0-based ones were passed:
+                # every cell of a new row took the style of the column to its LEFT - a path row's light blue in
+                # column B, the date format on proofreader / checker instead of pr_date / chk_date)
+                writer_cache[rr[0]] = (TIB.Writer(wb, ws, title_r, hdr, names, plain,
+                                                  {k_: v_ + 1 for k_, v_ in x0["cols"].items()}), names)
             return writer_cache[rr[0]]
 
         def new_row(tab_, a, rr):
@@ -544,6 +677,36 @@ def apply(A, out_path):
                     pp = sorted(((A["pr_orig_of"].get(U, U), out_n.get(U, {}).get(k, 0)) for U in A["own"]
                                  if out_n.get(U, {}).get(k, 0) >= THR), key=lambda kv: -kv[1])
                     d.update(PR_root_id=", ".join(p for p, _ in pp), nsyn=", ".join(str(n) for _, n in pp))
+                elif a["block"] == "PR+3":  # the row's path: PR+2 cells feeding it (strongest first), their PR+1 cells, the PRs
+                    ys = ex["ys"]
+                    xs, pp = {}, {}
+                    for x_ in A["Xc"]:
+                        m = max([out_n.get(x_, {}).get(y, 0) for y, _ in ys] or [0])
+                        if m >= THR:
+                            xs[x_] = m
+                    xl = sorted(xs, key=lambda q: (-xs[q], int(q)))
+                    for U in A["own"]:
+                        m = max([out_n.get(U, {}).get(x_, 0) for x_ in xl] or [0])
+                        if m >= THR:
+                            pp[A["pr_orig_of"].get(U, U)] = m
+                    pl = sorted(pp, key=lambda q: (-pp[q], int(q)))
+                    oo = A["orig_of"]
+                    d.update(PR_root_id=", ".join(pl),
+                             PRtype=", ".join(dict.fromkeys(A["pr_class"].get(p, "") for p in pl if A["pr_class"].get(p, ""))),
+                             hop1_root_id=", ".join(oo.get(q) or q for q in xl),
+                             hop2_root_id=", ".join(oo.get(y) or y for y, _ in ys),
+                             nsyn=", ".join(str(n) for _, n in ys), T4T5_reached=1)
+                    mv = ex.get("moved")
+                    if mv:  # the cell's own row of another block moves here: everything typed on it comes along
+                        for nme in ("root_id_orig", "root_id_curr", "xyz", "annotation", "status", "pr_date", "proofreader",
+                                    "chk_date", "checker", "notes", "SeaTable", "link", "tracked_in", "cable_um", "neuropils"):
+                            if nme in mv["cols"]:
+                                raw = snap[mv["row"]][mv["cols"][nme]][0]
+                                if raw is not None and s(raw) != "":
+                                    d[nme] = raw if nme in ("pr_date", "chk_date") else s(raw)
+                                elif nme not in ("cable_um", "neuropils", "xyz"):
+                                    d[nme] = None
+                        d["_moved"] = True
             return ("new", d, writer_for(rr))
 
         # which run gets which added cells
@@ -562,6 +725,16 @@ def apply(A, out_path):
             if b in label_run:
                 adds_run[label_run[b][0]].append(a)
         first_note = next((r for r in range(1, last + 1) if s(snap[r][0][0]).startswith("note:")), None)
+        # the T4T5 block's distance column: the column the other blocks' headers use for it
+        pr3_dist, pr3_hdr = {}, None
+        dc = next((j for q in range(1, last + 1) if s(snap[q][0][0]) == "hop"
+                   for j, (v, _, _) in enumerate(snap[q], 1) if s(v) == CENSUS_DIST), None) if tab == "PRg1toT4T5" else None
+
+        def put_dist(i, dist, style_j):
+            cc = ws.cell(i, dc)
+            cc.value = round(dist, 1) if dist == dist and dist != float("inf") else None
+            cc._style = copy.copy(ws.cell(i, style_j)._style)
+
         r = 1
         while r <= last:
             if tab == "PRg1hop2" and r == first_note and new_blocks:
@@ -598,6 +771,18 @@ def apply(A, out_path):
                     items += [(-it[1]["nsyn"], 1, int(it[1]["root_id_curr"]), it) for it in new]
                     items.sort(key=lambda t: t[:3])
                     plan += [t[3] for t in items] + [("old", q) for q in sorted(down, key=key)]
+                elif A.get("census") and dec[rr[0]]["block"] == "PR+3":
+                    # the T4T5 block: every row by its distance from the PR group 1 column (the T4T5s tab's number;
+                    # David 2026-12-29: "okay to move down the blue PR+3 cases and up purple"), no distance last
+                    cd = A["cdist"]
+                    pr3_hdr = dec[rr[0]]["x"]["hdr"]
+                    ent = [((cd(dec[q]["root"]), int(dec[q]["root"])), ("old", q)) for q in ok]
+                    for a_, it in zip(adds_run.get(rr[0], []), new):
+                        it[1]["_dist"] = cd(a_["root"])
+                        ent.append(((it[1]["_dist"], int(a_["root"])), it))
+                    ent.sort(key=lambda e: e[0])
+                    plan += [e[1] for e in ent] + [("old", q) for q in down]
+                    pr3_dist.update({q: cd(dec[q]["root"]) for q in ok})
                 else:  # PRg1toT4T5: the T4/T5 sort orders the T4T5 blocks afterwards (rows below the criteria last)
                     plan += [("old", q) for q in ok] + new + [("old", q) for q in down]
                 r = rr[-1] + 1
@@ -608,7 +793,7 @@ def apply(A, out_path):
         title_upd = {}
         for rr in runs:
             t_row = next((q for q in range(rr[0] - 1, 0, -1) if s(snap[q][0][0]) and not s(snap[q][1][0]) and q not in dec
-                          and s(snap[q][0][0]) not in ("hop", "upstream_PR", "PR_root_id")), None)
+                          and s(snap[q][0][0]) not in ("hop", "upstream_PR", "PR_root_id") and not is_rules(snap[q][0][0])), None)
             if t_row is None:
                 continue
             t = s(snap[t_row][0][0])
@@ -630,6 +815,13 @@ def apply(A, out_path):
                 if n_dn:
                     t2 = re.sub(r"(: \d+ cells)", rf"\1 (+ {n_dn} now below the criteria, noted, at the bottom)", t2, count=1)
                 title_upd[t_row] = t2
+            elif A.get("census") and dec[rr[0]]["block"] == "PR+3" and re.match(r"(T4T5|PR\+3) \(", t):
+                if f"from the {CENSUS_TAB} tab" in t:  # a later run: only the count
+                    t2 = re.sub(r"\): \d+ T4/T5 cells", f"): {n_ok} T4/T5 cells", t, count=1)
+                else:
+                    t2 = PR3_TITLE.format(n=n_ok, n0=len(rr), day=day)
+                if t2 != t:
+                    title_upd[t_row] = t2
         # write the plan
         blank_r = next((q for q in range(1, last + 1) if not any(s(v) for v, _, _ in snap[q])), None)
         for i, it in enumerate(plan, 1):
@@ -648,12 +840,23 @@ def apply(A, out_path):
                         ws.cell(i, cols[nme] + 1).value = val
                 if q in heights:
                     ws.row_dimensions[i].height = heights[q]
+                if dc and pr3_hdr and q == pr3_hdr:  # the T4T5 block's header gets the distance column
+                    ws.cell(i, dc).value = CENSUS_DIST
+                    ws.cell(i, dc)._style = copy.copy(ws.cell(i, dc - 1)._style)
+                elif dc and q in pr3_dist:
+                    put_dist(i, pr3_dist[q], dec[q]["x"]["cols"].get("cable_um", 0) + 1)
             elif it[0] == "new":
                 d, (w, names) = it[1], it[2]
                 for j in range(1, width + 1):
                     ws.cell(i, j).hyperlink = None
                     ws.cell(i, j).value = None
                 w.row(i, d, names)
+                if dc and "_dist" in d:
+                    put_dist(i, d["_dist"], (names.index("cable_um") if "cable_um" in names else 0) + 1)
+                # one-off highlight of the rows this run adds: column A and the status cell (David 2026-12-29)
+                if A.get("new_fill") and tab == "PRg1toT4T5" and not d.get("_moved"):
+                    for j in {1, names.index("status") + 1} if "status" in names else {1}:
+                        ws.cell(i, j).fill = PatternFill("solid", fgColor=A["new_fill"])
                 log.append(dict(tab=tab, row="", root=d["root_id_curr"], column="(row)", old="", new="added",
                                 why="membership: now passes its block's rule"))
             elif it[0] == "title":
@@ -705,7 +908,10 @@ def apply(A, out_path):
 def main():
     book = sys.argv[1]
     do = "--apply" in sys.argv
-    A = analyze(book)
+    arg = lambda k: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else None  # noqa: E731
+    A = analyze(book, census="--census-targets" in sys.argv, hold="--hold-target-inputs" in sys.argv,
+                max_cols=float(arg("--t4t5-2-max-cols")) if arg("--t4t5-2-max-cols") else None)
+    A["new_fill"] = sys.argv[sys.argv.index("--new-fill") + 1] if "--new-fill" in sys.argv else ""
     if do:
         out = os.path.join(TMP, f"{utc_stamp()}_membership_full.xlsx")
         apply(A, out)

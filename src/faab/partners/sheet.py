@@ -32,6 +32,16 @@ def cell_text(v):
     return str(v).strip()
 
 
+RULES_PREFIX = "inclusion criteria:"  # a block's one-line selection rule, a text row between its title and its header
+
+
+def is_rules(v):
+    """the 'inclusion criteria: ...' row under a block title (David 2026-12-29: "under each heading but before the
+    column headers, add a brief summary of the rules for selecting these cells"; "Rather than 'rules' make it
+    'inclusion criteria'"): never a title, never data"""
+    return cell_text(v).startswith(RULES_PREFIX)
+
+
 def seatable_label(row):
     """'superclass / class / subclass / subsubclass / type' of a SeaTable row (a dict or Series, not an itertuples row:
     itertuples renames the 'class' column), blanks skipped"""

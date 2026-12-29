@@ -45,7 +45,8 @@ def main():
             in2 = "T4T5-1_root_id" in hdr and not last_text.upper().startswith("LOW PRIORITY")
             continue
         if not hdr or not vals[hdr["root_id_curr"] - 1].isdigit():
-            last_text = next((v for v in vals if v), last_text)
+            # the block's title: its 'inclusion criteria: ...' row (2026-12-29, between title and header) is not one
+            last_text = next((v for v in vals if v and not v.startswith("inclusion criteria:")), last_text)
             continue
         status_cells.append((r, hdr["status"]))
         if in2 and vals[hdr["status"] - 1].strip().upper() == "NEW":
