@@ -21,19 +21,23 @@ the sheet at every update (the last step of update_book.py).
   T4T5 block     (the targets) a row whose status is NEW is light purple in column A and its status cell (FFD9D2E9,
                  Google's 'light purple 3'; David 2026-12-29: "Make the NEW targets that are T4/T5 as purple"); a
                  target whose status is anything else loses the purple. Column A stays light blue where it is.
+                 Its 'putative_subtype' column (right of the distance column) is written again from
+                 data/t4t5_target_subtypes.tsv (subtype_column).
 Run on the update's full workbook (tmp/<stamp>_..._full.xlsx). Writes tmp/<stamp>_priority_full.xlsx, the tab alone to
 figures/sheets/<stamp>_FAABopticlobetargets-PRg1toT4T5.xlsx, and figures/sheets/<stamp>_t4t5_priority.tsv (the marked
 rows of both blocks).
 Usage: t4t5_priority.py FULL.xlsx [--top 100] [--dry-run]"""
 import argparse
+import copy
 import os
 import re
 
 import openpyxl
 import pandas as pd
+from openpyxl.comments import Comment
 from openpyxl.styles import PatternFill
 
-from faab.config import TMP, fig
+from faab.config import DATA, TMP, fig
 from faab.partners.sheet import cell_text as s, utc_stamp
 
 TAB = "PRg1toT4T5"
@@ -41,6 +45,13 @@ PINK = "FFF0D5E6"
 PURPLE = "FFD9D2E9"  # Google's 'light purple 3': the NEW targets
 BLUE = "FFCCE8F8"    # column A's photoreceptor-path / first-target mark
 ID = re.compile(r"\d{15,}")
+SUBTYPE_COL = "putative_subtype"
+SUBTYPE_FILE = os.path.join(DATA, "t4t5_target_subtypes.tsv")
+SUBTYPE_NOTE = ("Putative T4 / T5 subtype (calls of 2026-12-28). T4 or T5 by where the cell's inputs sit (medulla or "
+                "lobula). a-like to d-like by the cell's output partners in the lobula plate, compared with its "
+                "neighbors; 'c or d' = by depth in the lobula plate only. The letters follow the fly's layer order "
+                "and are not confirmed by preferred direction. a-like and b-like are well separated; c-like vs "
+                "d-like is tentative. Blank = no call yet.")
 
 
 def fill_of(c):
@@ -55,6 +66,41 @@ def ints(t):
     return [int(x) for x in re.findall(r"\d+", t)]
 
 
+def subtype_column(ws, t_rows):
+    """The T4T5 block's 'putative_subtype' column (David 2026-12-29: "Add the putative subtype as a column in the T4T5
+    block"): each target's call from data/t4t5_target_subtypes.tsv, keyed by the row's root_id_orig (the row's fixed
+    id). The column is found by its header in the block's header row, else made right of the last used column there
+    (right of the distance column). Every target row is written again, so the column follows rows that an update
+    moved; a target the table does not hold stays blank (the calls date from 2026-12-28: scratch/t4t5/
+    t4t5_subtype_calls.py -> t4t5_subtype_local.py -> prg1_to_census_subtypes.py, then tmp/write_target_subtypes.py)."""
+    if not t_rows or not os.path.exists(SUBTYPE_FILE):
+        print(f"{TAB} T4T5 block: no subtype column written ({'no targets' if not t_rows else 'no ' + SUBTYPE_FILE})")
+        return
+    S = pd.read_csv(SUBTYPE_FILE, sep="\t", dtype=str).fillna("")
+    call = dict(zip(S.root_id_orig, S.putative_subtype))
+    h, hdr = t_rows[0][2], t_rows[0][3]
+    j = hdr.get(SUBTYPE_COL) or max(c for c in range(1, ws.max_column + 1) if s(ws.cell(h, c).value)) + 1
+    head = ws.cell(h, j)
+    if s(head.value) != SUBTYPE_COL:
+        head.value = SUBTYPE_COL
+        head._style = copy.copy(ws.cell(h, hdr.get("neuropils", j - 1))._style)
+        ws.column_dimensions[openpyxl.utils.get_column_letter(j)].width = 16
+    if head.comment is None or head.comment.text != SUBTYPE_NOTE:
+        head.comment = Comment(SUBTYPE_NOTE, "faab")
+    n_set = n_blank = n_changed = 0
+    for r, orig, _, hd in t_rows:
+        cell, v = ws.cell(r, j), call.get(orig) or None
+        if s(cell.value) != s(v):
+            n_changed += 1
+            was_empty = not s(cell.value)
+            cell.value = v
+            if was_empty:  # a new cell: plain text in the row's own look, never the status cell's mark
+                cell._style = copy.copy(ws.cell(r, hd.get("neuropils", hd.get("cable_um", 1)))._style)
+        n_set, n_blank = n_set + bool(v), n_blank + (not v)
+    print(f"{TAB} T4T5 block: {SUBTYPE_COL} in column {openpyxl.utils.get_column_letter(j)}: {n_set} targets with a call, "
+          f"{n_blank} blank; cells changed {n_changed}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("book")
@@ -63,11 +109,12 @@ def main():
     a = ap.parse_args()
     wb = openpyxl.load_workbook(a.book)
     ws = wb[TAB]
-    hdr, low, rows, status_cells, last_text, targets = None, False, [], [], "", []
+    hdr, low, rows, status_cells, last_text, targets, t_rows, hrow = None, False, [], [], "", [], [], None
     for r in range(1, ws.max_row + 1):
         vals = [s(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]
         if "root_id_curr" in vals and "status" in vals:
             hdr = {n: j + 1 for j, n in enumerate(vals) if n}
+            hrow = r
             low = last_text.upper().startswith("LOW PRIORITY")  # the 'LOW PRIORITY' blocks (very large cells) are not marked
             continue
         if not hdr or not vals[hdr["root_id_curr"] - 1].isdigit():
@@ -78,6 +125,7 @@ def main():
         hop = vals[hdr["hop"] - 1] if "hop" in hdr else ""
         if hop == "PR+3":
             targets.append((r, hdr["status"], vals[hdr["status"] - 1].strip().upper() == "NEW"))
+            t_rows.append((r, vals[hdr["root_id_orig"] - 1] if "root_id_orig" in hdr else "", hrow, dict(hdr)))
         if low or hop not in ("T4T5-1", "T4T5-2") or vals[hdr["status"] - 1].strip().upper() != "NEW":
             continue
         fed = ID.findall(vals[hdr["T4T5-1_root_id"] - 1]) if "T4T5-1_root_id" in hdr else []
@@ -126,6 +174,7 @@ def main():
                 cell.fill, p_clear = PatternFill(fill_type=None), p_clear + 1
     print(f"{TAB} T4T5 block: {len(targets)} targets, {sum(1 for t in targets if t[2])} with status NEW (purple); "
           f"cells made purple {p_set}, purple cleared {p_clear}")
+    subtype_column(ws, t_rows)
     if a.dry_run:
         return
     stamp = utc_stamp()
