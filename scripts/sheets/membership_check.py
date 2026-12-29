@@ -473,8 +473,8 @@ def note_with_below(old, day, txt, below):
     parts = [p.strip() for p in re.split(r";\s*", old or "") if p.strip()]
     prev = next((BELOW.match(p) for p in parts if BELOW.match(p)), None)
     parts = [p for p in parts if not BELOW.match(p)]
-    if below:
-        parts.append(f"{prev.group(1) if prev else day}: now below block criteria ({txt})")
+    if below:  # the FIRST note (David 2026-12-29: "not buried in the middle of other notes")
+        parts.insert(0, f"{prev.group(1) if prev else day}: now below block criteria ({txt})")
     return "; ".join(parts)
 
 
@@ -853,8 +853,10 @@ def apply(A, out_path):
                 w.row(i, d, names)
                 if dc and "_dist" in d:
                     put_dist(i, d["_dist"], (names.index("cable_um") if "cable_um" in names else 0) + 1)
-                # one-off highlight of the rows this run adds: column A and the status cell (David 2026-12-29)
-                if A.get("new_fill") and tab == "PRg1toT4T5" and not d.get("_moved"):
+                # one-off highlight of the TARGET rows this run adds: column A and the status cell (David 2026-12-29:
+                # "Not all 1599 new rows should be in purple. The top PR+3 cases that are T4/T5 should be"; the other
+                # blocks' new rows are led by the pink priority marks of scripts/sheets/t4t5_priority.py)
+                if A.get("new_fill") and tab == "PRg1toT4T5" and not d.get("_moved") and d.get("hop") == "PR+3":
                     for j in {1, names.index("status") + 1} if "status" in names else {1}:
                         ws.cell(i, j).fill = PatternFill("solid", fgColor=A["new_fill"])
                 log.append(dict(tab=tab, row="", root=d["root_id_curr"], column="(row)", old="", new="added",

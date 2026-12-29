@@ -1,17 +1,25 @@
-"""Mark the T4T5-2 rows to proofread first (David 2026-12-22: "focus proofreading on T4T5-2 NEW [rows] ... fit in the
-same PRg1toT4T5 format but perhaps highlight the rows in a specific color"; "The pink status plan is otherwise fine").
+"""Mark the rows of PRg1toT4T5 to proofread first with a pale pink STATUS cell (FFF0D5E6, a tint of Okabe-Ito reddish
+purple; column A light blue stays the photoreceptor-path mark, yellow the update's change mark). Rows are NOT re-sorted.
+David 2026-12-22: "focus proofreading on T4T5-2 NEW [rows] ... fit in the same PRg1toT4T5 format but perhaps highlight
+the rows in a specific color"; 2026-12-29: "The top 100 of the T4T5-1 should be pink and pink status NEW. For T4T5-2,
+use the moving pink targets to pick the top 100 at a given time."
 
-In the T4T5-2 block of PRg1toT4T5 (header with 'T4T5-1_root_id'): the TOP rows whose status is NEW, ranked by nsyn_out
-(the row's synapses onto ALL T4T5-1 cells, weaker contacts too; recounted by every update, so no query here), get a
-pale pink STATUS cell (FFF0D5E6, a tint of Okabe-Ito reddish purple; column A light blue stays the photoreceptor-path
-mark, yellow the update's change mark). Rows are NOT re-sorted. Pink on any other status cell of the tab is cleared
-(a row that left NEW, or fell out of the top), so the mark follows the sheet at every update.
+  T4T5-1 block   the TOP rows whose status is NEW, ranked by nsyn_out (the row's synapses onto ALL T4T5 targets,
+                 weaker contacts too; recounted by every update, so no query here)
+  T4T5-2 block   the TOP rows whose status is NEW (main block; its LOW PRIORITY twin is not marked), ranked by their
+                 synapses onto the PINK T4T5-1 cells: the sum of the row's listed contacts (T4T5-1_root_id / nsyn,
+                 contacts of >= 3) with those cells. Ties, and places left when fewer rows reach a pink cell, go by
+                 nsyn_out (synapses onto all T4T5-1 cells). As pink T4T5-1 rows leave NEW, the next ones turn pink and
+                 the T4T5-2 marks follow them.
+Pink on any other status cell of the tab is cleared (a row that left NEW, or fell out of the top), so the marks follow
+the sheet at every update (the last step of update_book.py).
 Run on the update's full workbook (tmp/<stamp>_..._full.xlsx). Writes tmp/<stamp>_priority_full.xlsx, the tab alone to
 figures/sheets/<stamp>_FAABopticlobetargets-PRg1toT4T5.xlsx, and figures/sheets/<stamp>_t4t5_priority.tsv (the marked
-rows, with the share of the NEW rows' synapses they hold).
+rows of both blocks).
 Usage: t4t5_priority.py FULL.xlsx [--top 100] [--dry-run]"""
 import argparse
 import os
+import re
 
 import openpyxl
 import pandas as pd
@@ -22,10 +30,15 @@ from faab.partners.sheet import cell_text as s, utc_stamp
 
 TAB = "PRg1toT4T5"
 PINK = "FFF0D5E6"
+ID = re.compile(r"\d{15,}")
 
 
 def is_pink(c):
     return c.fill is not None and c.fill.fill_type == "solid" and c.fill.fgColor.rgb == PINK
+
+
+def ints(t):
+    return [int(x) for x in re.findall(r"\d+", t)]
 
 
 def main():
@@ -36,29 +49,34 @@ def main():
     a = ap.parse_args()
     wb = openpyxl.load_workbook(a.book)
     ws = wb[TAB]
-    hdr, in2, rows, status_cells, last_text = None, False, [], [], ""
+    hdr, low, rows, status_cells, last_text = None, False, [], [], ""
     for r in range(1, ws.max_row + 1):
         vals = [s(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]
         if "root_id_curr" in vals and "status" in vals:
             hdr = {n: j + 1 for j, n in enumerate(vals) if n}
-            # the main T4T5-2 block only: its 'LOW PRIORITY' twin (very large cells) is not marked
-            in2 = "T4T5-1_root_id" in hdr and not last_text.upper().startswith("LOW PRIORITY")
+            low = last_text.upper().startswith("LOW PRIORITY")  # the 'LOW PRIORITY' blocks (very large cells) are not marked
             continue
         if not hdr or not vals[hdr["root_id_curr"] - 1].isdigit():
             # the block's title: its 'inclusion criteria: ...' row (2026-12-29, between title and header) is not one
             last_text = next((v for v in vals if v and not v.startswith("inclusion criteria:")), last_text)
             continue
         status_cells.append((r, hdr["status"]))
-        if in2 and vals[hdr["status"] - 1].strip().upper() == "NEW":
-            try:
-                n = int(float(vals[hdr["nsyn_out"] - 1]))
-            except ValueError:
-                n = 0
-            rows.append(dict(row=r, col=hdr["status"], root=vals[hdr["root_id_curr"] - 1], nsyn_out=n,
-                             feeds=len([x for x in vals[hdr["T4T5-1_root_id"] - 1].split(",") if x.strip()])))
-    R = pd.DataFrame(rows).sort_values(["nsyn_out", "row"], ascending=[False, True]).reset_index(drop=True)
-    top = R.head(a.top)
-    keep = set(zip(top.row, top.col))
+        hop = vals[hdr["hop"] - 1] if "hop" in hdr else ""
+        if low or hop not in ("T4T5-1", "T4T5-2") or vals[hdr["status"] - 1].strip().upper() != "NEW":
+            continue
+        fed = ID.findall(vals[hdr["T4T5-1_root_id"] - 1]) if "T4T5-1_root_id" in hdr else []
+        rows.append(dict(block=hop, row=r, col=hdr["status"], root=vals[hdr["root_id_curr"] - 1],
+                         nsyn_out=(ints(vals[hdr["nsyn_out"] - 1]) or [0])[0], fed=fed,
+                         ns=ints(vals[hdr["nsyn"] - 1]) if fed else [], was_pink=is_pink(ws.cell(r, hdr["status"]))))
+    R = pd.DataFrame(rows)
+    R1 = R[R.block == "T4T5-1"].sort_values(["nsyn_out", "row"], ascending=[False, True])
+    top1 = R1.head(a.top)
+    pink1 = set(top1.root)
+    R2 = R[R.block == "T4T5-2"].copy()
+    R2["onto_pink"] = [sum(n for f, n in zip(x.fed, x.ns) if f in pink1) for x in R2.itertuples()]
+    R2 = R2.sort_values(["onto_pink", "nsyn_out", "row"], ascending=[False, False, True])
+    top2 = R2.head(a.top)
+    keep = set(zip(top1.row, top1.col)) | set(zip(top2.row, top2.col))
     added = cleared = 0
     for r, c in status_cells:
         cell = ws.cell(r, c)
@@ -67,14 +85,16 @@ def main():
                 cell.fill, added = PatternFill("solid", fgColor=PINK), added + 1
         elif is_pink(cell):
             cell.fill, cleared = PatternFill(fill_type=None), cleared + 1
-    tot = int(R.nsyn_out.sum())
-    print(f"{TAB} T4T5-2 block: {len(R)} NEW rows, {tot:,} synapses onto the T4T5-1 cells; top {len(top)} hold "
-          f"{int(top.nsyn_out.sum()):,} ({top.nsyn_out.sum() / max(tot, 1):.0%}); nsyn_out of the marked rows "
-          f"{int(top.nsyn_out.min())}-{int(top.nsyn_out.max())}; sheet rows {int(top.row.min())}-{int(top.row.max())}")
+    if len(top1):
+        print(f"{TAB} T4T5-1 block: {len(R1)} NEW rows; top {len(top1)} by nsyn_out pink (nsyn_out {int(top1.nsyn_out.min())}-"
+              f"{int(top1.nsyn_out.max())}; {top1.nsyn_out.sum() / max(R1.nsyn_out.sum(), 1):.0%} of the NEW rows' synapses "
+              f"onto the targets); {int(top1.was_pink.sum())} were pink already")
+    if len(top2):
+        print(f"{TAB} T4T5-2 block: {len(R2)} NEW rows, {int((R2.onto_pink > 0).sum())} with a listed contact onto a pink "
+              f"T4T5-1 cell; top {len(top2)} pink (synapses onto pink T4T5-1 cells {int(top2.onto_pink.min())}-"
+              f"{int(top2.onto_pink.max())}); {int(top2.was_pink.sum())} were pink already; sheet rows "
+              f"{int(top2.row.min())}-{int(top2.row.max())}")
     print(f"status cells made pink {added}, pink cleared {cleared}")
-    for k in (25, 50, 100, 150, 200):
-        if k <= len(R):
-            print(f"   top {k}: {R.nsyn_out.head(k).sum() / max(tot, 1):.0%} of the NEW rows' synapses")
     if a.dry_run:
         return
     stamp = utc_stamp()
@@ -86,8 +106,9 @@ def main():
             w2.remove(other)
     out = fig(f"{stamp}_FAABopticlobetargets-{TAB}.xlsx")
     w2.save(out)
-    top.assign(rank=range(1, len(top) + 1))[["rank", "root", "nsyn_out", "feeds", "row"]].to_csv(
-        fig(f"{stamp}_t4t5_priority.tsv"), sep="\t", index=False)
+    marked = pd.concat([top1.assign(onto_pink=""), top2])
+    marked = marked.assign(rank=marked.groupby("block").cumcount() + 1)
+    marked[["block", "rank", "root", "nsyn_out", "onto_pink", "row"]].to_csv(fig(f"{stamp}_t4t5_priority.tsv"), sep="\t", index=False)
     print(f"full workbook {full}\nwrote {out}")
 
 

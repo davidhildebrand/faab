@@ -243,8 +243,7 @@ def main():
                     help="move the block of the target T4/T5 cells (PR+3) to the top of the tab, above T4T5-1, and "
                          "title it T4T5 (David 2026-12-08); the rows keep hop PR+3")
     ap.add_argument("--new-fill", default="", metavar="AARRGGBB",
-                    help="fill the status cell of the rows this run adds (a one-off highlight, David 2026-12-29; "
-                         "their column A is the path's light blue)")
+                    help="accepted and ignored: the new-row highlight is for new TARGET rows only (membership_check.py)")
     ap.add_argument("--t4t5-2-max-cols", type=float, default=None,
                     help="the distance limit membership_check.py uses for new T4T5-2 rows: named in the block's rules row")
     a = ap.parse_args()
@@ -682,9 +681,7 @@ def main():
             d = item[1]
             W, names = writers[d["_kind"]]
             W.row(r, d, names=names)
-            if a.new_fill and "status" in names:  # column A of these rows is the path's light blue: the status cell only
-                ws.cell(r, names.index("status") + 1).fill = PatternFill("solid", fgColor=a.new_fill)
-            ws.cell(r, 1).fill = PatternFill("solid", fgColor=PATH_FILL)
+            ws.cell(r, 1).fill = PatternFill("solid", fgColor=PATH_FILL)  # no new-row fill here: only new targets get one
             cell = ws.cell(r, dc)
             cell.value = round(d["_dist"], 1) if not np.isnan(d["_dist"]) else None
             B.log.append(dict(tab=a.tab, row=r, column="row", old="", new=d["root_id_curr"], why=f"added to {d['hop']}: on a photoreceptor path"))
