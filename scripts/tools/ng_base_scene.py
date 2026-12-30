@@ -9,7 +9,8 @@ import sys
 from faab.clients.cave import client as cave_client
 from faab.config import DATA
 
-README_SCENE = 5971265676902400
+README_SCENE = 5934551193354240  # the README's "Latest Instance" since 2026-12-18 (adds AVLP_meshes and SLP_meshes to
+#                                  5971265676902400, the scene before; nothing else differs: tmp/scene_diff.py)
 
 sid = int(sys.argv[1]) if len(sys.argv) > 1 else README_SCENE
 state = cave_client().state.get_state_json(sid)

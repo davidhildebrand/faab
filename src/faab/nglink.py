@@ -2,8 +2,8 @@
 """Reusable, NETWORK-FREE builder for aedes (FAAB) Spelunker/neuroglancer links.
 
 No caveclient, no fafbseg, no network — pure stdlib. Every link starts from the
-proofreading scene recommended in the FAAB README (state 5971265676902400, kept in
-data/ng_readme_scene.json; refresh with scripts/tools/ng_base_scene.py): its
+proofreading scene recommended in the FAAB README (state 5934551193354240 since 2026-12-18,
+5971265676902400 before; kept in data/ng_readme_scene.json; refresh with scripts/tools/ng_base_scene.py): its
 segmentation source carries the live SeaTable annotation source, so a viewer sees
 at once whether a neuron is annotated (serial_id, side, ...) (David, 2026-10-31).
 Neuron layers use that same source list (the first group goes into the scene's own
@@ -17,7 +17,8 @@ spec.json format (all fields optional except at least one of meshes/neurons):
 {
   "meshes":  [ {"kind":"brain","alpha":1.0}, {"kind":"AL","alpha":0.45},
                {"kind":"OL","segments":["21","22","23","24"]} ],
-                 # kind in: brain, AL, MB, LH, CX, OL (optic-lobe neuropils), neuropil (whole-brain neuropil)
+                 # kind in: brain, AL, MB, LH, CX, OL (optic-lobe neuropils), neuropil (whole-brain neuropil),
+                 # AVLP, SLP (from the README scene only; no built-in template)
                  # (alpha/color/segments optional -> defaults)
   "neurons": [ {"name":"putative Mi1","color":"#9467bd","ids_file":"figures/mi1_ids.txt"},
                {"name":"A + B","colors":{"648...":"#1f77d6","648...":"#2ecc71"},
@@ -46,7 +47,10 @@ import urllib.parse
 BASE_SCENE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "ng_readme_scene.json")
 BASE_SEG = "wclee_aedes_brain"  # the README scene's segmentation layer (graphene + live SeaTable annotation source)
 BASE_MESH = {"brain": "brain mesh", "AL": "al_meshes3", "MB": "mb_meshes", "LH": "lh_meshes", "CX": "CX",
-             "OL": "aedes_ol_meshes", "neuropil": "aedes_neuropil"}
+             "OL": "aedes_ol_meshes", "neuropil": "aedes_neuropil",
+             # in the README scene since 2026-12-18 (David 2026-12-29: "Note the additional meshes for link builder"):
+             # anterior ventrolateral protocerebrum and superior lateral protocerebrum; hidden unless a spec asks
+             "AVLP": "AVLP_meshes", "SLP": "SLP_meshes"}
 SEG ="graphene://middleauth+https://cave.fanc-fly.com/segmentation/table/wclee_aedes_brain"
 IMG = "precomputed://gs://zetta_lee_mosquito_001_alignment_central/img/v2_sharded"
 DARK_BG = "#050505"  # 3D panel background (the README scene's is white; spec "background" overrides)

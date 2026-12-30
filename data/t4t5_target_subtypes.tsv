@@ -91,7 +91,7 @@ root_id_orig	type	call	basis	putative_subtype
 648518347757846050	T5	d-like	local partner group	T5 d-like
 648518347586527295	T5	a-like	local partner group	T5 a-like
 648518347572664358	T4	d-like	local partner group	T4 d-like
-648518347534105727	T4	c or d	depth only	T4 c or d
+648518347534105727	T4	d-like	depth + dendrite direction	T4 d-like
 648518347577460086	T4	d-like	local partner group	T4 d-like
 648518347609780342	T4	a-like	local partner group	T4 a-like
 648518347583685414	T5	d-like	local partner group	T5 d-like
@@ -105,9 +105,9 @@ root_id_orig	type	call	basis	putative_subtype
 648518347588851007	T5	a-like	local partner group	T5 a-like
 648518347514674446	T5	b-like	local partner group	T5 b-like
 648518347583643174	T4	c-like	local partner group	T4 c-like
-648518347473490361	T5	c or d	depth only	T5 c or d
+648518347473490361	T5	d-like	depth + dendrite direction	T5 d-like
 648518347517704462	T4	b-like	depth only	T4 b-like
-648518347512069902	T5	c or d	depth only	T5 c or d
+648518347512069902	T5	d-like	depth + dendrite direction	T5 d-like
 648518347650751211	T4	d-like	local partner group	T4 d-like
 648518347513995272	T5	b-like	local partner group	T5 b-like
 648518347583558694	T5	d-like	local partner group	T5 d-like
@@ -147,7 +147,7 @@ root_id_orig	type	call	basis	putative_subtype
 648518347637689505	T4	d-like	local partner group	T4 d-like
 648518347581134630	T4	c-like	local partner group	T4 c-like
 648518347467903956	T4	a-like	depth only	T4 a-like
-648518347527898638	T5	c or d	depth only	T5 c or d
+648518347527898638	T5	c-like	depth + dendrite direction	T5 c-like
 648518347499351193	T4	a-like	local partner group	T4 a-like
 648518347571222566	T5	d-like	local partner group	T5 d-like
 648518347570715199	T5	a-like	local partner group	T5 a-like

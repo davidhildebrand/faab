@@ -6,7 +6,7 @@ This page collects resources, links, and working rules for the Female Adult *Aed
 
 | Resource | Link |
 |---|---|
-| Neuroglancer, latest production instance (with optic lobe neuropil meshes) | [Latest Instance](https://spelunker.cave-explorer.org/#!middleauth+https://global.daf-apis.com/nglstate/api/v1/5971265676902400) |
+| Neuroglancer, latest production instance (with optic lobe neuropil meshes) | [Latest Instance](https://spelunker.cave-explorer.org/#!middleauth+https://global.daf-apis.com/nglstate/api/v1/5934551193354240) |
 | Neuroglancer, original instance with tissue mesh | [Original Instance](https://spelunker.cave-explorer.org/#!middleauth+https://global.daf-apis.com/nglstate/api/v1/5009653548187648) |
 | Left-right mirroring layer (Seba's mirroring transform) | [Mirroring Layer](https://spelunker.cave-explorer.org/#!middleauth+https://global.daf-apis.com/nglstate/api/v1/6739263583420416) |
 | SeaTable (FlyTable) annotation table | [aedes table](https://flytable.mrc-lmb.cam.ac.uk/workspace/148/dtable/aedes/?tid=0000&vid=0000) |

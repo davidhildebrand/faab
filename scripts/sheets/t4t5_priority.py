@@ -47,11 +47,13 @@ BLUE = "FFCCE8F8"    # column A's photoreceptor-path / first-target mark
 ID = re.compile(r"\d{15,}")
 SUBTYPE_COL = "putative_subtype"
 SUBTYPE_FILE = os.path.join(DATA, "t4t5_target_subtypes.tsv")
-SUBTYPE_NOTE = ("Putative T4 / T5 subtype (calls of 2026-12-28). T4 or T5 by where the cell's inputs sit (medulla or "
-                "lobula). a-like to d-like by the cell's output partners in the lobula plate, compared with its "
-                "neighbors; 'c or d' = by depth in the lobula plate only. The letters follow the fly's layer order "
-                "and are not confirmed by preferred direction. a-like and b-like are well separated; c-like vs "
-                "d-like is tentative. Blank = no call yet.")
+SUBTYPE_NOTE = ("Putative T4 / T5 subtype (calls of 2026-12-28 / 29). T4 or T5 by where the cell's inputs sit (medulla "
+                "or lobula). a-like to d-like by the cell's output partners in the lobula plate, compared with its "
+                "neighbors. The four groups also differ in the direction their dendrites point (a opposite b, c "
+                "opposite d), which the grouping never used; where partners could not tell c from d, the dendrite "
+                "direction decides. 'c or d' = deep in the lobula plate, no usable dendrite direction yet. The "
+                "letters follow the fly's layer order; which direction of motion each group prefers is not "
+                "established. Blank = no call yet.")
 
 
 def fill_of(c):

@@ -26,10 +26,10 @@
  ],
  "crossSectionScale": 0.21028559791522874,
  "projectionOrientation": [
-  -0.03232690319418907,
-  0.9932487607002258,
-  -0.11138022691011429,
-  -0.0025063417851924896
+  -0.011572536081075668,
+  0.9941548705101013,
+  -0.0997728779911995,
+  -0.039592478424310684
  ],
  "projectionScale": 48004.15956691923,
  "projectionDepth": -22.600956846199182,
@@ -372,6 +372,44 @@
     "!3"
    ],
    "name": "aedes_ol_meshes"
+  },
+  {
+   "type": "segmentation",
+   "source": "gs://aedes_whole-brain/meshes/avlp_meshes_2026_10_26/|neuroglancer-precomputed:",
+   "tab": "segments",
+   "objectAlpha": 0.56,
+   "segments": [
+    "10001",
+    "10000"
+   ],
+   "colorSeed": 1982014328,
+   "segmentDefaultColor": "#ff8040",
+   "segmentColors": {
+    "0": "#ffffff",
+    "1": "#ffffff",
+    "10000": "#98baf0",
+    "10001": "#98baf0"
+   },
+   "name": "AVLP_meshes"
+  },
+  {
+   "type": "segmentation",
+   "source": "gs://aedes_whole-brain/meshes/slp_meshes_2026_10_27/|neuroglancer-precomputed:",
+   "tab": "segments",
+   "objectAlpha": 0.56,
+   "segments": [
+    "10001",
+    "10000"
+   ],
+   "colorSeed": 1982014328,
+   "segmentDefaultColor": "#ff8040",
+   "segmentColors": {
+    "0": "#ffffff",
+    "1": "#ffffff",
+    "10000": "#ffc800",
+    "10001": "#ffbb00"
+   },
+   "name": "SLP_meshes"
   }
  ],
  "showDefaultAnnotations": false,
@@ -390,5 +428,5 @@
   "flex": 0.2,
   "visible": false
  },
- "_faab_scene_id": 5971265676902400
+ "_faab_scene_id": 5934551193354240
 }
