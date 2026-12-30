@@ -193,6 +193,16 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 
 **How to fix it.** Open the SeaTable row (the number in the line is its serial_id). If you added the row, put your initials in the annotator column, and keep them in the proofreader column if you also merged or split the cell. If someone else added the row, ask them to add theirs.
 
+### Outdated status (twig capture run, not twigs_reviewed)
+
+```
+• SeaTable: 648518347123456789: SeaTable row 12345 is 'adequate', and twig capture was run on the cell (14 decisions, last on 2026-12-19)
+```
+
+**What it means.** The record of twig capture shows that you ran it on this cell, but the cell's SeaTable status still says adequate. The status `twigs_reviewed` is for a cell whose backbone is proofread and that has been through twig capture at least once.
+
+**How to fix it.** If you finished the run, set the status to `twigs_reviewed` in SeaTable, and on the sheet if the cell is listed there. If you stopped the run early, finish it first. The line names the SeaTable row by its serial_id.
+
 ## Troubleshooting
 
 ### Neuroglancer: the EM panels and the 3D view do not load together

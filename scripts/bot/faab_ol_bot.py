@@ -60,6 +60,18 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
                 put their initials there, too"). One issue per SeaTable row; named: the row's proofreaders in
                 SeaTable. SeaTable rows of cells not on the sheet are not reported (on 2026-12-29: 101 of the 326
                 such rows were on the sheet). Same SeaTable read
+  twig_status   an optic-lobe SeaTable row (superclass ol_intrinsic, ol_sensory, visual_projection or
+                visual_centrifugal; on the sheet or not) whose status is a done word other than twigs_reviewed, on a
+                cell that was the SUBJECT of a twig capture run (David 2026-12-29: "add a bot check for the twig
+                capture status"). The record is the CAVE table twig_capture_decisions (one row per decision, from
+                2026-10-06; a run's decisions sit mostly on its own cell, the 1-2 strays on neighbors do not count);
+                who ran it = the CAVE user of the run's accepted merges (their operation ids are in the table,
+                get_operation_details names the user), matched to the roster's "cave" ids. Reported only when that
+                person is on the OL team (people outside it are never asked; a run with no accepted merge names
+                nobody and is not reported). Cells still needing work (needs_extending, missing soma) are not
+                reported: twigs_reviewed means backbone proofread AND twig capture. Costs one table query, one
+                get_roots call and, for operations not seen before (cache/twig_ops.json), one get_operation_details
+                call per 2,000; skipped with a note when CAVE fails or there is no roster. Same SeaTable read
   stale_in_progress  a cell with a row 'in progress' for STALE_DAYS (10; FAAB_OL_BOT_STALE_DAYS) or more whose root
                 has not changed (no merge or split) for as long (David 2026-12-18; on 12-14, 57 of 86 cells in
                 progress had never been edited). Claimed since = the row's pr_date, else the first day the daily
@@ -231,6 +243,8 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
                          f"{STALE_DAYS} days or more: still working on it?",
     "annotator_missing": "SeaTable row names a proofreader but no annotator: add the initials of whoever added the "
                          "row to the annotator column (your own in both columns if you did both)",
+    "twig_status": "twig capture was run on the cell, but its SeaTable status is not twigs_reviewed: set it to "
+                   "twigs_reviewed if the run was finished",
 }
 # each check's heading in messages (David 2026-12-06: "make the headers to each subsection more clear ... not all
 # lowercase ... clearly different subsections", then sentence case like his examples); TITLES stays as the one-line
@@ -251,6 +265,7 @@ HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "In
     "incomplete_label": "Incomplete SeaTable label (blank where the type's other rows are filled)",
     "stale_in_progress": "Stale `status` (in progress, no recent edits)",
     "annotator_missing": "Missing SeaTable `annotator` (proofreader listed, no annotator)",
+    "twig_status": "Outdated `status` (twig capture run, not twigs_reviewed)",
 }
 assert set(HEADINGS) == set(TITLES)
 # the wiki page with one section per heading above (an example line, what it means, how to fix it): its source is
@@ -570,6 +585,48 @@ def seatable_cells(c, t):
     out = Cells(roots)
     out.rows = rows if labeled else None
     return out, f"{len(recs)} SeaTable rows read"
+
+
+OL_SUPERCLASS = ("ol_intrinsic", "ol_sensory", "visual_projection", "visual_centrifugal")
+TWIG_TABLE = "twig_capture_decisions"
+
+
+def twig_runs(c, t, cells):
+    """({cell: {'decisions': its own decisions, 'last': 'YYYY-MM-DD', 'users': Counter of CAVE user ids}}, t) for the
+    cells in `cells` (today's roots, as text) that were the SUBJECT of a twig capture run. The CAVE table holds one
+    row per human decision on a proposed twig; tag2 carries src=<the run> and, for an executed merge, op=<the edit
+    log's operation id>. A run's subject = the cell holding most of its decisions (its 1-2 strays on neighbors do
+    not count). Who ran it = the users of those operations; a run with no accepted merge has none. Read-only: one
+    table query, one get_roots call, and one get_operation_details call per 2,000 operations not in the cache"""
+    t = throttle(t, 5.0)
+    D = c.materialize.query_table(TWIG_TABLE, limit=500000)
+    if not len(D):
+        return {}, t
+    t = throttle(t, 5.0)
+    D["cell"] = [str(int(r)) for r in np.asarray(c.chunkedgraph.get_roots(D.pt_supervoxel_id.astype(np.int64).to_numpy()))]
+    tag2 = D.tag2.astype(str)
+    D["src"] = tag2.str.extract(r"src=([^;]+)")[0].fillna("")
+    D["op"] = tag2.str.extract(r"(?:^|;)op=(\d+)")[0]
+    subject = D.groupby("src").cell.agg(lambda v: v.value_counts().index[0])
+    own = D[(D.cell == D.src.map(subject)) & D.cell.isin(set(cells))]
+    p = cache_path("twig_ops.json")
+    try:
+        known = json.load(open(p))
+    except (OSError, ValueError):
+        known = {}
+    need = sorted({int(x) for x in own.op.dropna()} - {int(k) for k in known})
+    for i in range(0, len(need), 2000):
+        t = throttle(t, 5.0)
+        for k, v in c.chunkedgraph.get_operation_details(need[i:i + 2000]).items():
+            known[str(k)] = str(v.get("user") or "")
+    if need:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        json.dump(known, open(p, "w"))
+    out = {}
+    for cell, g in own.groupby("cell"):
+        users = collections.Counter(known[o] for o in g.op.dropna() if known.get(o))
+        out[cell] = dict(decisions=len(g), last=str(pd.to_datetime(g.created, utc=True).max())[:10], users=users)
+    return out, t
 
 
 def incomplete_labels(st_rows, min_peers=LABEL_MIN, share=LABEL_SHARE):
@@ -949,7 +1006,8 @@ def check(rows, notes=None, off=(), history=None, today=None):
                                      f"({(today - edited).days} days ago)"))
 
     # done on the sheet, but no SeaTable row on the cell (David 2026-11-24); every cell, also one on a single row
-    if all(k in off for k in ("not_in_seatable", "status_vs_seatable", "incomplete_label", "annotator_missing")):
+    if all(k in off for k in ("not_in_seatable", "status_vs_seatable", "incomplete_label", "annotator_missing",
+                              "twig_status")):
         return out  # every SeaTable check turned off: no SeaTable query, no CAVE call
     st_cells, note = seatable_cells(c, t)
     if st_cells is None:
@@ -1000,13 +1058,46 @@ def check(rows, notes=None, off=(), history=None, today=None):
     # SeaTable label less complete than the other rows of its type (David 2026-12-09), for cells on the sheet only:
     # the rest of aedes_main (central brain) is not this sheet's business
     st_rows = getattr(st_cells, "rows", None)
-    if "incomplete_label" in off and "annotator_missing" in off:
+    if "incomplete_label" in off and "annotator_missing" in off and "twig_status" in off:
         return out
     if st_rows is None:
         if isinstance(st_cells, Cells) and notes is not None:
-            notes.append("SeaTable's label and people columns could not be read, so the incomplete-label and "
-                         "missing-annotator checks were skipped")
+            notes.append("SeaTable's label and people columns could not be read, so the incomplete-label, "
+                         "missing-annotator and twig capture status checks were skipped")
         return out
+    # twig capture was run on the cell, SeaTable does not say twigs_reviewed (David 2026-12-29). Optic-lobe rows, on
+    # the sheet or not; only cells whose backbone is done; asked of whoever ran it, and only OL team members
+    if "twig_status" not in off:
+        people_roster = PEOPLE.load()
+        cand = [r for r in st_rows if r.get("superclass") in OL_SUPERCLASS
+                and (w := words(st_cells.get(r["root"], []))) and w <= DONE and "twigs_reviewed" not in w]
+        if people_roster is None:
+            if notes is not None:
+                notes.append(f"no roster ({PEOPLE.path()}), so the twig capture status check was skipped")
+        elif cand:
+            by_cave = {str(u): k for k, e in people_roster.items() for u in (e.get("cave") or [])}
+            try:
+                runs, t = twig_runs(c, t, {r["root"] for r in cand})
+            except Exception as e:  # CAVE trouble: skip this check today, say so, and run the rest
+                runs = {}
+                if notes is not None:
+                    notes.append(f"twig capture status check skipped: the record could not be read ({type(e).__name__})")
+            seen = set()
+            for r in cand:
+                run = runs.get(r["root"])
+                if not run or not run["users"] or r["root"] in seen:
+                    continue
+                who = by_cave.get(run["users"].most_common(1)[0][0])
+                if not who or not PEOPLE.on_team(people_roster[who]):
+                    continue  # run by someone outside the OL team (or not on the roster): nobody to ask here
+                seen.add(r["root"])
+                g = by_cell.get(r["root"])
+                st_text = "; ".join(dict.fromkeys(x for x in st_cells[r["root"]] if x))
+                out.append(dict(check="twig_status", key=f"twig_status|{r['root']}", cell=r["root"],
+                                tab=", ".join(sorted({x["tab"] for x in g})) if g else "SeaTable", who=who,
+                                text=f"{r['root']}: SeaTable row {r['serial']} is '{st_text}', and twig capture was run "
+                                     f"on the cell ({run['decisions']} decision{'s' if run['decisions'] != 1 else ''}, "
+                                     f"last on {run['last']})"))
     # a SeaTable row with a proofreader and no annotator (David 2026-12-29: whoever adds a row puts their initials
     # as annotator, and as proofreader too if they also proofread it), for cells on the sheet only
     for r in (st_rows if "annotator_missing" not in off else ()):
