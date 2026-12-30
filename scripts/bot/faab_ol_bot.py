@@ -57,7 +57,9 @@ Checks (every tab except backup copies named '<tab>_bYYMMDDd'):
   annotator_missing  a SeaTable row on a cell of the sheet that names a proofreader but no annotator (David
                 2026-12-29: "proofreader exists but annotator does not. When someone adds to SeaTable for the first
                 time, they should put their initials as annotator. If they were also the proofreader, they should
-                put their initials there, too"). One issue per SeaTable row; named: the row's proofreaders in
+                put their initials there, too"). The rule is at least ONE annotator (David 2026-12-30): a row
+                with any annotator passes, whoever its proofreaders are, and the proofreaders are never compared
+                with the annotators. One issue per SeaTable row; named: the row's proofreaders in
                 SeaTable. SeaTable rows of cells not on the sheet are not reported (on 2026-12-29: 101 of the 326
                 such rows were on the sheet). Same SeaTable read
   twig_status   an optic-lobe SeaTable row (superclass ol_intrinsic, ol_sensory, visual_projection or
@@ -241,8 +243,9 @@ TITLES = {  # plain labels for the proofreaders (no internal jargon)
                         "it in SeaTable? (the next sheet update then shows the full label)",
     "stale_in_progress": f"'in progress' for {STALE_DAYS} days or more, and the cell has not been edited for "
                          f"{STALE_DAYS} days or more: still working on it?",
-    "annotator_missing": "SeaTable row names a proofreader but no annotator: add the initials of whoever added the "
-                         "row to the annotator column (your own in both columns if you did both)",
+    "annotator_missing": "SeaTable row names a proofreader but no annotator at all: one annotator is enough, so add "
+                         "the initials of whoever added the row to the annotator column (the proofreaders do not "
+                         "each have to be annotators)",
     "twig_status": "twig capture was run on the cell, but its SeaTable status is not twigs_reviewed: set it to "
                    "twigs_reviewed if the run was finished",
 }
@@ -1099,7 +1102,9 @@ def check(rows, notes=None, off=(), history=None, today=None):
                                      f"on the cell ({run['decisions']} decision{'s' if run['decisions'] != 1 else ''}, "
                                      f"last on {run['last']})"))
     # a SeaTable row with a proofreader and no annotator (David 2026-12-29: whoever adds a row puts their initials
-    # as annotator, and as proofreader too if they also proofread it), for cells on the sheet only
+    # as annotator, and as proofreader too if they also proofread it), for cells on the sheet only. One annotator is
+    # enough (David 2026-12-30): only a row with an EMPTY annotator column is reported, never a row whose
+    # proofreaders are not all among its annotators
     for r in (st_rows if "annotator_missing" not in off else ()):
         g = by_cell.get(r["root"])
         if not g or r["annotator"] or not r.get("proofreader"):
@@ -1107,7 +1112,7 @@ def check(rows, notes=None, off=(), history=None, today=None):
         out.append(dict(check="annotator_missing", key=f"annotator_missing|{r['serial']}", cell=r["root"],
                         tab=", ".join(sorted({x["tab"] for x in g})), who="; ".join(r["proofreader"]),
                         text=f"{r['root']}: SeaTable row {r['serial']} has proofreader "
-                             f"'{', '.join(r['proofreader'])}' but no annotator"))
+                             f"'{', '.join(r['proofreader'])}', and its annotator column is empty"))
     for m in (incomplete_labels(st_rows) if "incomplete_label" not in off else ()):
         r, g = m["row"], by_cell.get(m["row"]["root"])
         if not g:

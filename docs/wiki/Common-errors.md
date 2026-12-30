@@ -186,12 +186,12 @@ The full steps, with screenshots, are in the [Proofreading example](Proofreading
 ### Missing SeaTable annotator (proofreader listed, no annotator)
 
 ```
-• PRg1toT4T5: 648518347123456789: SeaTable row 12345 has proofreader 'XX' but no annotator
+• PRg1toT4T5: 648518347123456789: SeaTable row 12345 has proofreader 'XX', and its annotator column is empty
 ```
 
-**What it means.** The cell's SeaTable row names a proofreader, but its annotator column is empty. Whoever adds a cell to SeaTable for the first time puts their initials in the annotator column. If that person also proofread the cell, their initials go in the proofreader column too.
+**What it means.** The cell's SeaTable row names a proofreader, but its annotator column is empty. Whoever adds a cell to SeaTable for the first time puts their initials in the annotator column. If that person also proofread the cell, their initials go in the proofreader column too. One annotator is enough. A row with several proofreaders does not need each of them in the annotator column, and a row that already has an annotator is never listed here.
 
-**How to fix it.** Open the SeaTable row (the number in the line is its serial_id). If you added the row, put your initials in the annotator column, and keep them in the proofreader column if you also merged or split the cell. If someone else added the row, ask them to add theirs.
+**How to fix it.** Open the SeaTable row (the number in the line is its serial_id). If you added the row, put your initials in the annotator column, and keep them in the proofreader column if you also merged or split the cell. If someone else added the row, ask them to add theirs. When the line went to several proofreaders, only the one who added the row needs to act.
 
 ### Outdated status (twig capture run, not twigs_reviewed)
 
