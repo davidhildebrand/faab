@@ -54,6 +54,20 @@ CT1 = {"648518347622660228": "CT1", "648518347494887381": "CT1", "64851834759988
        "648518347672557281": "CT1-like", "648518347531730229": "LO ME (CT1-like)"}  # 1st two: CT1 now / before 11-24
 
 
+def ct1_now():
+    """CT1 / CT1-like cells by their CURRENT roots, from the newest SeaTable copy (figures/sheets/*_seatable_aedes_main.tsv,
+    column root_now): the roots hard-coded above went stale within days (2026-12-29 rerun). Adds to CT1 in place."""
+    f = sorted(glob.glob(os.path.join(fig("sheets"), "*_seatable_aedes_main.tsv")))
+    if not f:
+        return
+    S = pd.read_csv(f[-1], sep="\t", dtype=str).fillna("")
+    lab = S[[c for c in ("class", "subclass", "subsubclass", "type") if c in S.columns]]
+    for name in ("CT1", "CT1-like"):
+        for r in S.root_now[lab.eq(name).any(axis=1) & S.root_now.str.fullmatch(r"\d{15,}")]:
+            CT1.setdefault(r, name)
+    print(f"CT1 / CT1-like roots from {os.path.basename(f[-1])}: { {k: v for k, v in CT1.items()} }", flush=True)
+
+
 def newest(tag):
     f = sorted(glob.glob(os.path.join(OUT, f"*_t4t5ld_{tag}")))
     if not f:
@@ -412,6 +426,7 @@ def profile_class(r):
 
 def cmd_inputs():
     stamp = utc_stamp()
+    ct1_now()
     inp = pd.read_parquet(newest("in.parquet"))
     D = pd.read_csv(newest("dendrites.tsv"), sep="\t", dtype={"root": str})
     C0 = pd.read_csv(newest("cells.tsv"), sep="\t", dtype={"root": str})
