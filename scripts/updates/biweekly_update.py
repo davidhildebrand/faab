@@ -805,6 +805,9 @@ def cmd_deck(a):
                        f'{x["home"]["partners_done"]} proofread), not those of the other {rest}. Large: the size of a cell. '
                        f'Proofread cells make {pct(x["synapses_from_done"], x["synapses"])} of all input synapses.</p>\n</div>\n'
                        f'<div class="right">{shot(IMG, L, "inputs_" + k)}</div>\n</div>\n</section>')
+    # the fly circuit beside the Aedes circuit so far (hand-written state, scripts/updates/circuit_slides.py)
+    import circuit_slides
+    S.update(circuit_slides.slides())
     # the chain as a diagram: one row of boxes per pathway
     ch = M.get("chain")
     if ch:
@@ -882,7 +885,7 @@ def cmd_deck(a):
                        "space-grotesk": {"family": "Space Grotesk", "href": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&display=swap"}},
              "designSystems": []}
     json.dump(index, open(os.path.join(a.out, "project", "deck.json"), "w"), indent=1)
-    open(os.path.join(a.out, "project", "deck.css"), "w").write(CSS.strip() + "\n")
+    open(os.path.join(a.out, "project", "deck.css"), "w").write(CSS.strip() + "\n" + circuit_slides.CSS.strip() + "\n")
     for k, v in S.items():
         open(os.path.join(a.out, "project", "slides", f"{k}.html"), "w").write(v + "\n")
     print(f"deck files in {a.out}: {len(S)} slides ({', '.join(S)})")
