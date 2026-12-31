@@ -271,6 +271,7 @@ HEADINGS = {  # sentence case, "what is wrong (how)" (David 2026-12-06, e.g. "In
     "twig_status": "Outdated `status` (twig capture run, not twigs_reviewed)",
 }
 assert set(HEADINGS) == set(TITLES)
+KEEP_CASE = {"xyz"}  # first words of a TITLES sentence that stay lowercase in a message (section_head)
 # the wiki page with one section per heading above (an example line, what it means, how to fix it): its source is
 # docs/wiki/Common-errors.md, published by scripts/tools/wiki_publish.py. David 2026-12-12: "specific subsections for
 # issues the bot finds so it can send users example solutions when DMing about errors". A section's heading there is
@@ -936,6 +937,18 @@ def check(rows, notes=None, off=(), history=None, today=None):
                             who=v.get("proofreader", ""),
                             text=f"{cu}: xyz {v.get('xyz')} is {where}"
                             + (f" (root_id_orig {v['root_id_orig']})" if v.get("root_id_orig") not in ("", cu) else "")))
+    def on_sheet(x, cell):
+        """' (row ID)' when the row's own root id is not the cell's current one: the report names the cell by its
+        current root, which is on no row once the cell was edited after the last sheet update, so the reader could
+        not find the rows (David 2026-12-31: "For this bot flag, I don't see the root_id")"""
+        rid = next((x["v"][k] for k in ("root_id_curr", "root_id_orig") if ID.fullmatch(x["v"].get(k, ""))), "")
+        return f" (row {rid})" if rid and rid != cell else ""
+
+    def older(g, cell):
+        """a closing note for a line whose rows carry other root ids than the cell's current one"""
+        return (" (the rows still carry the root_ids in brackets: search the sheet for those; they are one cell now, "
+                "with the root_id at the start of this line)" if any(on_sheet(x, cell) for x in g) else "")
+
     for cell, g in by_cell.items():
         if len(g) < 2:
             continue
@@ -945,28 +958,32 @@ def check(rows, notes=None, off=(), history=None, today=None):
         # known words (the ranking's and SeaTable's): the update settles them (SeaTable's status, else the best)
         unknown = sorted(t for t in st if rank(t) >= len(RANK) and t not in SEATABLE_STATUSES)
         if len(st) > 1 and unknown:
+            sel = [x for x in g if x["v"].get("status", "").strip().lower() not in IGNORED_STATUS]
             parts = sorted({f"{x['tab']} {x['v'].get('status', '').strip()}"
                             + (f" ({x['v']['proofreader'].strip()})" if x["v"].get("proofreader", "").strip() else "")
-                            for x in g if x["v"].get("status", "").strip().lower() not in IGNORED_STATUS})
+                            + on_sheet(x, cell) for x in sel})
             out.append(dict(check="status", key=f"status|{cell}|{'/'.join(sorted(st))}", cell=cell, tab=tabs,
                             who=names, text=f"{cell}: " + " · ".join(parts)
-                            + f" (not a known status: {', '.join(repr(t) for t in unknown)})"))
+                            + f" (not a known status: {', '.join(repr(t) for t in unknown)})" + older(sel, cell)))
         # two rows each naming someone the other row does not ({A} vs {B}, {A, B} vs {A, C}); a row that lists
         # everyone on another row ({A} vs {A, B}) means that person saw who else is on the cell, so it is not flagged
         sets = list({people(x["v"].get("proofreader", "")) for x in g if x["v"].get("proofreader", "").strip()})
         union = frozenset().union(*sets) if sets else frozenset()
         if any(not (a <= b or b <= a) for i, a in enumerate(sets) for b in sets[i + 1:]):
-            parts = sorted({f"{x['tab']} {x['v']['proofreader'].strip()}" for x in g if x["v"].get("proofreader", "").strip()})
+            sel = [x for x in g if x["v"].get("proofreader", "").strip()]
+            parts = sorted({f"{x['tab']} {x['v']['proofreader'].strip()}" + on_sheet(x, cell) for x in sel})
             out.append(dict(check="proofreader_collision",
                             key=f"proofreader_collision|{cell}|{'/'.join(sorted(union))}", cell=cell,
-                            tab=tabs, who=names, text=f"{cell}: " + " · ".join(parts)))
+                            tab=tabs, who=names, text=f"{cell}: " + " · ".join(parts) + older(sel, cell)))
 
         # one photoreceptor, one group (David 2026-11-25: "different PR groups can't share the same exact PRs")
         grps = sorted({x["group"] for x in g if x.get("group") is not None})
         if len(grps) > 1:
-            cls = sorted({f"{x['v'].get('class', '').strip()} in group {x['group']}" for x in g if x.get("group")})
+            sel = [x for x in g if x.get("group")]
+            cls = sorted({f"{x['v'].get('class', '').strip()} in group {x['group']}" + on_sheet(x, cell) for x in sel})
             out.append(dict(check="pr_groups", key=f"pr_groups|{cell}|{'/'.join(map(str, grps))}", cell=cell, tab="PRs",
-                            who=names, text=f"{cell}: groups {', '.join(map(str, grps))} ({'; '.join(cls)})"))
+                            who=names, text=f"{cell}: groups {', '.join(map(str, grps))} ({'; '.join(cls)})"
+                                            + older(sel, cell)))
 
     # 'in progress' for STALE_DAYS or more with no edit to the cell for as long (David 2026-12-18: "add that bot check";
     # 57 of 86 cells in progress on 12-14 had never been edited). Claimed since = the row's pr_date when it has one (a
@@ -1145,21 +1162,44 @@ def people_lookup(pm):
     teamOL (David 2026-12-05): only OL team members are tagged in reports and answered; people who are only pulled into
     the sheet from SeaTable are named, never messaged ("we don't want to be sending those users messages asking for
     changes"). A missing teamOL counts as false, so nobody is tagged until marked; teamOL "partly" (David 2026-12-06:
-    Paul Tang is "kind of in between") counts as team here"""
-    out = {}
+    Paul Tang is "kind of in between") counts as team here.
+    "include": [initials] (David 2026-12-31: "For bot updates to [his lab's students] please include [their
+    supervisor] in the Slack messages") -> 'include': the member ids of those roster people, who then are in the
+    conversation of this person's daily DM (send_dms). Only OL team members with a member id count, never the person
+    themselves; the owner is left to 'owner_on_dms'"""
+    out, by_key = {}, {}
     for key, v in (pm or {}).items():
         if isinstance(v, str):
-            e, names = {"slack": v.strip(), "team": True, "key": key, "label": key}, [key]
+            e, names = {"slack": v.strip(), "team": True, "key": key, "label": key, "include": []}, [key]
         else:
             v = v or {}
             name = str(v.get("name") or "").strip()
             e = {"slack": str(v.get("slack") or "").strip(), "team": PEOPLE.on_team(v), "key": key,
-                 "label": f"{name} ({key})" if name and name != "?" else key}
+                 "label": f"{name} ({key})" if name and name != "?" else key,
+                 "include": [str(x).strip() for x in (v.get("include") or [])]}
             names = [key, name] + list(v.get("aliases") or [])
+        by_key[key] = e
         for k in names:
             if k and k != "?":
                 out[k] = e
+    own = owner()
+    for e in by_key.values():  # initials -> member ids, in the order written, each once
+        ids = [by_key[k]["slack"] for k in e["include"] if k in by_key and by_key[k]["team"] and by_key[k]["slack"]]
+        e["include"] = [u for u in dict.fromkeys(ids) if u not in (e["slack"], own)]
     return out
+
+
+def include_ids(member):
+    """the member ids FAAB_OL_BOT_PEOPLE says to include on this member's daily DM ("include" in people.json), in the
+    roster's order; [] without a roster or for anyone not in it"""
+    p = os.environ.get("FAAB_OL_BOT_PEOPLE", "").strip()
+    try:
+        for e in (people_lookup(json.load(open(p))).values() if p else ()):
+            if e["slack"] == member:
+                return list(e["include"])
+    except (OSError, ValueError):
+        pass
+    return []
 
 
 def team_ids():
@@ -1245,7 +1285,9 @@ def help_url(k):
 def section_head(k, n, n_new=0):
     """a check's section heading in a message: a bar, its name in bold, the counts, its explanation in italics on
     the next line, and a link to its wiki section (an example and the fix) on the line after"""
-    expl = TITLES[k][:1].upper() + TITLES[k][1:]
+    # sentence case, except where the sentence starts with a column name that is written in lowercase (David
+    # 2026-12-31: "please make the xyz all lowercase in these messages"; it read "Xyz is not on the row's cell")
+    expl = TITLES[k] if TITLES[k].split()[0] in KEEP_CASE else TITLES[k][:1].upper() + TITLES[k][1:]
     url = help_url(k)
     return (f"*▌{HEADINGS[k]}*  ·  {n} open" + (f", {n_new} new" if n_new else "") + f"\n_{expl}_"
             + (f"\n<{url}|How to fix it, with an example>" if url else ""))
@@ -1262,26 +1304,38 @@ def issue_line(i, new_keys):
 
 
 def dm_groups(issues, people_map):
-    """{member id: {'label', 'items'}}: the OL team members (teamOL true or "partly") with a member id named in the
-    issues' `who` (the rows' proofreaders), each with the issues that name them. People outside the team get none"""
+    """{member id: {'label', 'items', 'include'}}: the OL team members (teamOL true or "partly") with a member id named
+    in the issues' `who` (the rows' proofreaders), each with the issues that name them and the member ids their roster
+    entry says to include on the DM. People outside the team get none"""
     out = {}
     for i in issues:
         for name in (n.strip() for n in re.split(r"[;,/&]| and ", i.get("who") or "")):
             e = (people_map.get(name) or people_map.get(initials(name))) if name else None
             if e and e["team"] and e["slack"]:
-                g = out.setdefault(e["slack"], {"label": e["label"], "items": []})
+                g = out.setdefault(e["slack"], {"label": e["label"], "items": [],
+                                                "include": list(e.get("include") or [])})
                 if i not in g["items"]:
                     g["items"].append(i)
     return out
 
 
-def person_dm(label, items, new_keys, source, when, max_lines=40, member=None, held=0, repeat_days=1):
+def listing(xs):
+    """'A', 'A and B', 'A, B, and C'"""
+    xs = [x for x in xs if x]
+    return xs[0] if len(xs) == 1 else " and ".join(xs) if len(xs) == 2 else \
+        (", ".join(xs[:-1]) + ", and " + xs[-1] if xs else "")
+
+
+def person_dm(label, items, new_keys, source, when, max_lines=40, member=None, held=0, repeat_days=1, others=None):
     """one person's daily DM as Slack messages (each <= ~3500 characters): a hello naming the count, their issues by
     check (new first, marked), and how to look a cell up. A 1:1 DM has no @mentions (Slack notifies the person of a
-    DM anyway); with `member` (their member id: the message goes to a group DM with the owner in it) the hello
-    @mentions them, so it is plain whom the list is for, and the last line says the owner reads along. `held` = how
+    DM anyway); with `member` (their member id: the message goes to a group DM) the hello @mentions them, so it is
+    plain whom the list is for, and the last line names who reads along: `others` = the member ids of the rest of
+    the conversation (None = the owner, as before 2026-12-31). `held` = how
     many more of their open issues are left out today because they were sent less than `repeat_days` days ago
     (send_dms); the hello and the last line say so"""
+    others = ([owner()] if owner() else []) if others is None else [u for u in others if u]
+    along = listing([f"<@{u}>" for u in others])
     first = f"<@{member}>" if member else label.split()[0] if label else "there"
     n_new = sum(1 for i in items if i["key"] in new_keys)
     n_all = len(items) + held
@@ -1303,8 +1357,8 @@ def person_dm(label, items, new_keys, source, when, max_lines=40, member=None, h
                   "SeaTable). ")
             + (f"The other {held} {'were' if held != 1 else 'was'} sent to you in the last {repeat_days} days and "
                f"{'are' if held != 1 else 'is'} still open. " if held else "")
-            + (f"<@{owner()}> is in this conversation too, so questions can go here. For a cell's rows, send me "
-               "`cell ROOT_ID` in a direct message, or `help`." if member and owner()
+            + (f"{along} {'is' if len(others) == 1 else 'are'} in this conversation too, so questions can go here. "
+               "For a cell's rows, send me `cell ROOT_ID` in a direct message, or `help`." if member and along
                else "Send me `cell ROOT_ID` for a cell's rows, or `help`."))
     msgs, cur = [], head
     for b in blocks + [foot]:
@@ -1356,23 +1410,30 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
             print(f"copy to the owner failed: {e}")
         time.sleep(pause)
 
-    n_group, refused = 0, {}  # 'group': how many went to a group DM, and Slack's reasons for the ones that did not
+    n_group, refused = 0, {}  # how many went to a group DM, and Slack's reasons for the ones that did not
+    n_incl = 0  # DMs that went out with the roster's "include" people in the conversation (or copied to them)
+    names = {e["slack"]: e["label"] for e in people_map.values() if e.get("slack")}
     for member, g in sorted(dm_groups(issues, people_map).items(), key=lambda kv: kv[1]["label"].lower()):
         to, why = member, ""
+        # the roster's "include" people for this person (David 2026-12-31: a supervisor on their students' DMs): in
+        # the conversation whatever 'owner_on_dms' says; the owner joins it only with 'group'
+        inc = list(g.get("include") or [])
+        with_names = listing([names.get(u, f"<@{u}>") for u in inc])
         due, held = due_held(member, g["items"])
         if not due:
             waiting.append(f"{g['label']} ({len(held)} open)")
             continue
-        if users_on and mode == "group":
+        if users_on and (mode == "group" or inc):
             try:
-                to = group_dm(member)
+                to = group_dm(member, inc, with_owner=mode == "group")
                 n_group += 1
             except SlackError as e:
                 why = f" (1:1, because the group DM could not be opened: {e})"
                 refused[str(e)] = refused.get(str(e), 0) + 1
         grouped = to != member
         msgs = person_dm(g["label"], due, new_keys, source, when, max_lines, member=member if grouped else None,
-                         held=len(held), repeat_days=repeat_days)
+                         held=len(held), repeat_days=repeat_days,
+                         others=([owner()] if mode == "group" else []) + inc)
         how = "sent"
         if users_on:
             try:
@@ -1380,16 +1441,31 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
                     slack("chat.postMessage", channel=to, text=m, unfurl_links=False, unfurl_media=False)
                     time.sleep(pause)
                 sent += 1
+                n_incl += bool(inc)
                 if dm_log is not None:
                     dm_log.setdefault(member, {}).update({i["key"]: today.isoformat() for i in due})
             except SlackError as e:
                 how, failed = f"NOT sent ({e})", failed + 1
+            if how == "sent" and inc and not grouped:  # no group DM: the people to include get a copy each
+                for u in inc:
+                    try:
+                        for j, m in enumerate(msgs):
+                            slack("chat.postMessage", channel=u, unfurl_links=False, unfurl_media=False,
+                                  text=(f"Copy of my DM to {g['label']} (a group DM with you in it could not be "
+                                        "opened):\n" if j == 0 else "") + m)
+                            time.sleep(pause)
+                    except SlackError as e:
+                        print(f"copy to an included person failed: {e}")
         else:
             how, previews = "not sent, the `users` switch is off", previews + 1
-        if how == "sent" and (grouped or mode == "off"):
-            quiet.append(g["label"])
+        label = g["label"] + (f" (with {with_names})" if inc and grouped else
+                              f" (copied to {with_names})" if inc and how == "sent" else "")
+        if how == "sent" and ((grouped and mode == "group") or mode == "off"):
+            quiet.append(label)
             continue
-        head = f"Copy of my DM to {g['label']}{why}:" if how == "sent" else f"{g['label']}: {how}; the DM would say:"
+        head = (f"Copy of my DM to {label}{why}:" if how == "sent"
+                else f"{g['label']}: {how}; the DM would say" + (f" (with {with_names} in the conversation)" if inc
+                                                                 else "") + ":")
         for j, m in enumerate(msgs):
             note((head + "\n" if j == 0 else "") + m)
     if quiet:
@@ -1399,11 +1475,14 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
         note(f"No DM today (nothing new, and their open issues were sent less than {repeat_days} days ago; "
              "`dm_repeat` sets the days): " + ", ".join(waiting) + ".")
         print(f"dm_repeat {repeat_days}: no DM to {len(waiting)} of the people named (nothing new or due)")
-    if users_on and mode == "group":
+    if n_incl:
+        print(f"include: {n_incl} DM(s) with the roster's `include` people in the conversation or copied")
+    if users_on and (mode == "group" or refused):
         # 2026-12-11: the log said 'DMs to 17 people' whether they went to group DMs or fell back to 1:1, and the
         # reason was only inside the thread. Say it in the log (Slack's error text only), and to the owner in a
         # message of its own, not in the thread
-        print(f"owner_on_dms group: {n_group} in a group DM with the owner, {sum(refused.values())} 1:1 instead"
+        print((f"owner_on_dms group: {n_group} in a group DM with the owner" if mode == "group"
+               else f"include: {n_group} in a group DM") + f", {sum(refused.values())} 1:1 instead"
               + ("".join(f"; {n} x {why}" for why, n in refused.items())))
         if refused:
             n_ref = sum(refused.values())
@@ -1420,20 +1499,22 @@ def send_dms(issues, new_keys, source, when, top, users_on, people_map, max_line
     return sent, previews, failed
 
 
-GROUP_DM = {}  # {member id: id of the group DM of that member, the owner and the bot}, filled by group_dm()
+GROUP_DM = {}  # {(member id, included ids, with the owner): id of that group DM}, filled by group_dm()
 
 
-def group_dm(member):
-    """the id of the group DM of one OL team member, the owner and the bot ('owner_on_dms group'): Slack opens it, or
-    hands back the one that exists (conversations.open; bot scope mpim:write). SlackError when the switches or Slack
-    say no"""
-    if member not in GROUP_DM:
-        d = slack("conversations.open", users=f"{owner()},{member}")
-        GROUP_DM[member] = (d.get("channel") or {}).get("id") or ""
-        if not GROUP_DM[member]:
-            del GROUP_DM[member]
+def group_dm(member, include=(), with_owner=True):
+    """the id of the group DM of one OL team member, the bot, the owner (`with_owner`: 'owner_on_dms group') and the
+    people the roster says to include on that member's DMs (`include`: member ids, as include_ids() gives them): Slack
+    opens it, or hands back the one that exists (conversations.open; bot scope mpim:write). SlackError when the
+    switches or Slack say no"""
+    key = (member, tuple(include), bool(with_owner))
+    if key not in GROUP_DM:
+        d = slack("conversations.open", users=",".join(([owner()] if with_owner else []) + [member] + list(include)))
+        GROUP_DM[key] = (d.get("channel") or {}).get("id") or ""
+        if not GROUP_DM[key]:
+            del GROUP_DM[key]
             raise SlackError("Slack conversations.open gave no conversation id")
-    return GROUP_DM[member]
+    return GROUP_DM[key]
 
 
 def person_label(member):
@@ -1478,16 +1559,21 @@ def slack(method, **payload):
     checked here, before anything leaves the machine: chat.postMessage to the owner's DM always; to the channel only
     with 'channel' on; to anyone else only with 'users' on; to no other channel ever. With 'users' off, @mentions of
     anyone but the owner are removed; @channel / @here always are. The one other call let through is
-    conversations.open for the group DM of the owner and one OL team member, with 'users' on and 'owner_on_dms' =
-    'group'. A refused call raises SlackError and sends nothing."""
+    conversations.open for the group DM of one OL team member with the owner ('owner_on_dms' = 'group') and / or
+    exactly the people the roster says to include on that member's DMs ("include" in people.json), with 'users' on.
+    A refused call raises SlackError and sends nothing."""
     import requests
     st, own, where = settings(), owner(), None
     if method == "conversations.open":
         ids = str(payload.get("users", "")).split(",")
-        if not (set(payload) == {"users"} and own and len(ids) == 2 and ids[0] == own and ids[1] != own
-                and ids[1] in team_ids() and st["users"] and st["owner_on_dms"] == "group"):
-            raise SlackError("not opened: a group DM is only for the owner and one OL team member, with the `users` "
-                             "switch on and `owner_on_dms group`")
+        with_owner = bool(own) and ids[0] == own
+        rest = ids[1:] if with_owner else ids  # the member the DM is for, then the people to include
+        if not (set(payload) == {"users"} and own and rest and rest[0] and own not in rest and st["users"]
+                and rest[0] in team_ids() and rest[1:] == include_ids(rest[0])
+                and (st["owner_on_dms"] == "group" if with_owner else len(rest) > 1)):
+            raise SlackError("not opened: a group DM is only for one OL team member with the owner (`owner_on_dms "
+                             "group`) and the people the roster includes on that member's DMs, with the `users` "
+                             "switch on")
     else:
         where = destination(payload.get("channel"))
         if method != "chat.postMessage" or where is None or (where != "owner" and not st[where]):

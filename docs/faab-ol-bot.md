@@ -465,6 +465,15 @@ team: ...; ask them only to clarify", so a team member can ask them if needed. W
 as outside the team. `"teamOL": "partly"` is for someone in between: the sheet's Users tab says "partly", and the bot
 treats them like a team member (tagged, answered). `roster_update.py --partly KEY` sets it.
 
+`"include": ["XX"]` (optional) puts other people in the conversation of a person's daily DM, for example a
+supervisor on the DMs of the students they look after: `"XX": {..., "include": ["YY"]}` sends XX's daily DM to a
+group DM of XX, YY, and the bot (and the owner, with `owner_on_dms group`, Part 8). The values are roster initials.
+Only OL team members with a Slack member id count, and never the person themselves. It applies to the daily DMs
+only, whatever `owner_on_dms` says: the channel report and the bot's answers to commands are unchanged. It needs
+the `mpim:write` scope, like `owner_on_dms group`. Where Slack does not open the group DM, the person gets the 1:1
+DM and each included person a copy by DM. `roster_update.py --include YY --on XX ZZ` sets it for XX and ZZ (it
+writes `people.json.proposed`, as above), or edit the file by hand. The roster is read at every check, so no restart is needed for a change to it.
+
 The member ids need not be copied one by one: with the `users:read` and `channels:read` scopes (Part 2's manifest),
 this script reads the workspace's member list and the bot channel's members (people from other organizations in a
 shared channel are only found there), read-only, nothing is sent, and fills in every id it can match by full name,

@@ -13,6 +13,8 @@ go into "cave": [ids] (ids already there are kept). --team KEY ... / --not-team 
 The result is written next to the roster as people.json.proposed (the roster itself is unchanged); the CAVE editors
 who are in no roster entry are listed. Usage:
   roster_update.py [--roster PATH] [--names CSV] [--team KEY ...] [--not-team KEY ...] [--partly KEY ...]
+                   [--include KEY ... --on KEY ...]
+  --include YY --on XX ZZ puts YY in the conversation of XX's and ZZ's daily DMs (the roster's "include" field)
   (defaults: ~/.config/faab-ol-bot/people.json; the newest figures/misc/*_cave_user_names.csv, else the bot's
   state/activity/cave_user_names.csv)"""
 import argparse
@@ -70,7 +72,13 @@ def main(argv=None):
     ap.add_argument("--patch", help="a JSON file {KEY: {field: value}} applied first: a new KEY adds a person; 'name' "
                     "replaces the name (the old one becomes an alias); 'aliases' and 'cave' ids are added to the lists "
                     "(ids of accounts not in the names file: no Aedes edits in its window)")
+    ap.add_argument("--include", nargs="*", default=[], metavar="KEY",
+                    help="with --on: the people (initials) to put in the conversation of the daily DMs of the --on "
+                         "people (\"include\" in the roster; added to what is there)")
+    ap.add_argument("--on", nargs="*", default=[], metavar="KEY", help="whose daily DMs --include applies to")
     a = ap.parse_args(argv)
+    if bool(a.include) != bool(a.on):
+        sys.exit("--include and --on go together: --include YY --on XX ZZ")
     names = a.names or next(iter(sorted(glob.glob(os.path.join(B.REPO_DIR, "figures", "misc",
                                                              "*_cave_user_names.csv")))[-1:]), None) \
         or os.path.join(B.OUT, "activity", "cave_user_names.csv")
@@ -92,7 +100,7 @@ def main(argv=None):
     c = pd.read_csv(names, dtype=str).fillna("")
     cave = [(str(u), n.strip()) for u, n in zip(c["user"], c["name"]) if n.strip()]
     print(f"{len(roster)} people in {a.roster}; {len(cave)} CAVE users in {names}")
-    unknown = [k for k in a.team + a.not_team + a.partly if k not in roster]
+    unknown = [k for k in a.team + a.not_team + a.partly + a.include + a.on if k not in roster]
     if unknown:
         sys.exit(f"not in the roster: {', '.join(unknown)}")
     used, report = set(), []
@@ -117,6 +125,8 @@ def main(argv=None):
             e["teamOL"] = False
         if key in a.partly:
             e["teamOL"] = "partly"
+        if key in a.on:
+            e["include"] = list(dict.fromkeys(list(e.get("include") or []) + [k for k in a.include if k != key]))
     out = a.roster + ".proposed"
     with open(out, "w") as f:
         f.write("{\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in roster.items())
