@@ -47,7 +47,7 @@ ON = {
         (("L5, L1", REF), ("Mi4, C3, and CT1", "Mi4 and C3 one per column. CT1 is one wide-field cell.", REF), "base"),
     ],
     "aedes": [
-        (("almost none", DIFF), ("Tips cells (269)", "Like Mi9: own class at the tips. Unlike Mi9: Tm-shaped, two-way with T4.", DIFF), "tips"),
+        (("almost none", DIFF), ("Tips cells (269)", "Like Mi9: at the tips, two-way with T4. Unlike Mi9: a lobula branch that takes OFF-pathway input.", DIFF), "tips"),
         (("L5- and L4-shaped", DIFF), ("Main cells (778)", "Like Mi1: medulla only, one per column, strongest input. No Tm3 partner.", SAME), "middle"),
         (("not seen", OPEN), ("Base inputs", "CT1 at the base, as in the fly. No Mi4- or C3-like cell found yet.", OPEN), "base"),
     ],
