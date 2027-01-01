@@ -22,12 +22,15 @@ updateCells with a field mask). The plan is only written when the result equals 
 
 Usage (venv python):
   sheet_plan.py plan BASE.xlsx BUILT.xlsx [--tabs A,B] [--sheet-ids IDS.json] [--out DIR] [--max-kb 120]
-                     [--max-new 50] [--batch-kb 16] [--skip-cols NAME,NAME]
+                     [--max-new 50] [--batch-kb 16] [--skip-cols NAME,NAME [--catch-up N]] [--skip-stamps]
       -> <tmp>/<stamp>_sheet_plan.json and <stamp>_sheet_plan_<tab>_p<k>of<n>.json (a changed tab's requests, in
          batches to send in order), a report per tab, and a verdict: 'in place' or 'too big' (more than --max-new
          inserted rows in the book or more than --max-kb of requests: use the whole-tab route for that update)
-      --skip-cols: on rows the sheet already has, cells of these columns stay as they are (bulky derived columns,
-         such as the partner id lists, then wait for the next whole-tab update); new rows are written whole
+      --skip-cols: on rows the sheet already has, cells of these columns (the bulky partner id lists) are not
+         rewritten. A root that was replaced one for one is swapped in place with one findReplace over those
+         columns, which brings most lists up to date; --catch-up N then rewrites at most N of the cells that still
+         differ, per tab and run (other ids first, then another order). The rest wait; new rows are written whole
+      --skip-stamps: cells whose text differs only in its '(updated <time> UTC)' stamp stay
       IDS.json = {"tab name": numeric sheet id} or {"tab name": {"sheetId": n, "rowCount": r, "columnCount": c}}
       (the live grid, from the spreadsheet's properties: columns are appended first when BUILT is wider); without
       it the requests carry the tab NAME where the id goes
@@ -344,26 +347,87 @@ def only_stamp(a, b):
             and all(a[k] == b[k] for k in PROPS if k != "value"))
 
 
-def plan_tab(A, B, sheet, skip=(), stamps=False):
-    """(requests, stats, pairing, target) that turn grid A into the target: B, except that on paired rows the cells
-    of the columns named in `skip` stay as they are in A, and with `stamps` so do the cells whose text differs
-    only in its '(updated <time> UTC)' stamp"""
+def ids_of(p):
+    return ID.findall(p["value"]) if isinstance(p["value"], str) else []
+
+
+def id_swaps(A, B, m, names, skip, width):
+    """({old id: new id}, [column runs]) for the skipped list columns: roots that were replaced one for one in the
+    lists (David 2026-12-31: "Slowly fix the 679 cells with older roots"; 13 changed roots explained 616 of them).
+    One findReplace per changed root then brings every list that names it up to date, without sending the lists.
+    A swap is only used when it is safe over the whole column range: the old id appears nowhere in BUILT's cells
+    there, each old id has one new id, no new id is itself an old id, and a cell outside the skipped columns that
+    holds the old id must come out exactly as BUILT has it"""
+    cols = sorted({c for nm in names for c, h in nm.items() if h in skip})
+    if not cols:
+        return {}, []
+    cand = defaultdict(set)
+    for i, j in m.items():
+        for c in cols:
+            if names[j].get(c) in skip and A[i][c]["value"] != B[j][c]["value"]:
+                ta, tb = ids_of(A[i][c]), ids_of(B[j][c])
+                gone, new = set(ta) - set(tb), set(tb) - set(ta)
+                if len(ta) == len(tb) and len(gone) == 1 and len(new) == 1:
+                    cand[next(iter(gone))].add(next(iter(new)))
+    swaps = {x: next(iter(ys)) for x, ys in cand.items() if len(ys) == 1}
+    in_b = {t for r in B for c in cols for t in ids_of(r[c])}
+    swaps = {x: y for x, y in swaps.items() if x not in in_b and y not in swaps}
+    for i, j in m.items():  # cells of these columns under another header: must come out as BUILT has them
+        for c in cols:
+            if names[j].get(c) not in skip and isinstance(A[i][c]["value"], str):
+                for x in [x for x in swaps if x in A[i][c]["value"]]:
+                    if A[i][c]["value"].replace(x, swaps[x]) != B[j][c]["value"]:
+                        del swaps[x]
+    return swaps, runs(cols)
+
+
+def swapped(value, swaps):
+    for x, y in swaps.items():
+        if x in value:
+            value = value.replace(x, y)
+    return value
+
+
+def plan_tab(A, B, sheet, skip=(), stamps=False, catch_up=0):
+    """(requests, stats, pairing, target) that turn grid A into the target: B, except that
+    - on paired rows the cells of the columns named in `skip` (bulky lists of partner ids) are not rewritten: roots
+      replaced one for one are swapped in place by findReplace (id_swaps), and of the cells that then still differ
+      from B at most `catch_up` are written whole (those with other ids first, then those only in another order);
+    - with `stamps`, cells whose text differs only in its '(updated <time> UTC)' stamp stay"""
     width = max([len(r) for r in A + B] or [0])
     A, B = pad(A, width), pad(B, width)
     m = pair_rows(A, B)
     req, st = [], defaultdict(int)
+    swaps, swap_cols, after = {}, [], {}   # after: {(row in A, column): the cell's text once the swaps ran}
     if skip or stamps:
         names = col_names(B)
+        if skip:
+            swaps, swap_cols = id_swaps(A, B, m, names, skip, width)
+        cols = {c for s, e in swap_cols for c in range(s, e)}
+        later = []
         for i, j in m.items():
             for c in range(width):
-                if A[i][c] == B[j][c]:
+                a = A[i][c]
+                if swaps and c in cols and isinstance(a["value"], str) and swapped(a["value"], swaps) != a["value"]:
+                    after[(i, c)] = a = {**a, "value": swapped(a["value"], swaps)}
+                if a == B[j][c]:
+                    if (i, c) in after:
+                        st["list cells made current by replacing a root"] += 1
                     continue
                 if names[j].get(c) in skip:
-                    B[j][c] = dict(A[i][c])
-                    st["cells left for the next full update"] += 1
-                elif stamps and only_stamp(A[i][c], B[j][c]):
-                    B[j][c] = dict(A[i][c])
+                    same_ids = set(ids_of(a)) == set(ids_of(B[j][c])) and len(ids_of(a)) == len(ids_of(B[j][c]))
+                    later.append((same_ids, j, c, i, a))
+                elif stamps and only_stamp(a, B[j][c]):
+                    B[j][c] = dict(a)
                     st["title lines with only a new time stamp, left"] += 1
+        later.sort(key=lambda x: x[:3])
+        for n, (same_ids, j, c, i, a) in enumerate(later):
+            if n < catch_up:
+                st["list cells rewritten (catch-up)"] += 1
+                continue
+            B[j][c] = dict(a)
+            st["list cells with current ids in another order, left" if same_ids
+               else "list cells with older ids, left for later"] += 1
 
     def dim(s, e):
         return {"sheetId": sheet, "dimension": "ROWS", "startIndex": s, "endIndex": e}
@@ -411,11 +475,18 @@ def plan_tab(A, B, sheet, skip=(), stamps=False):
             st["cells written in new rows"] += sum(1 for c in range(width) if B[j][c] != EMPTY)
         req.append({"updateCells": {"start": {"sheetId": sheet, "rowIndex": s, "columnIndex": 0},
                                     "rows": rows, "fields": mask(PROPS)}})
+    # 3b. one find-and-replace per root that was replaced one for one, over the list columns only
+    for x, y in swaps.items():
+        for s, e in swap_cols:
+            req.append({"findReplace": {"find": x, "replacement": y, "matchCase": True, "matchEntireCell": False,
+                                        "searchByRegex": False, "includeFormulas": False,
+                                        "range": {"sheetId": sheet, "startColumnIndex": s, "endColumnIndex": e}}})
+        st["roots replaced in the lists (find and replace)"] += 1
     todo = defaultdict(dict)                           # column -> {row in BUILT: tuple of differing properties}
     for j in range(len(B)):
         if j not in back:
             continue
-        a = A[back[j]]
+        a = [after.get((back[j], c), p) for c, p in enumerate(A[back[j]])]
         for c in range(width):
             diff = tuple(k_ for k_ in PROPS if a[c][k_] != B[j][c][k_])
             if diff:
@@ -474,6 +545,13 @@ def simulate(A, req, width):
             s, e = body["range"]["startIndex"], body["range"]["endIndex"]
             assert 0 <= s <= len(g), f"bad insert {body}"
             g[s:s] = [[{k: UNKNOWN for k in PROPS} for _ in range(width)] for _ in range(e - s)]
+        elif op == "findReplace":
+            assert body["matchCase"] and not body["matchEntireCell"] and not body["searchByRegex"], body
+            rg = body["range"]
+            for row in g:
+                for c in range(rg["startColumnIndex"], min(rg["endColumnIndex"], len(row))):
+                    if isinstance(row[c]["value"], str) and body["find"] in row[c]["value"]:
+                        row[c]["value"] = row[c]["value"].replace(body["find"], body["replacement"])
         elif op in ("updateCells", "repeatCell"):
             fields = set(body["fields"].split(","))
             props = [k for k in PROPS if set(FIELD[k]) <= fields]
@@ -561,7 +639,8 @@ def cmd_plan(a):
             print(f"{t}: BUILT lost {lead_a - lead_b} blank first row(s); kept in the plan")
         info = ids.get(t, t)
         sheet = info["sheetId"] if isinstance(info, dict) else info
-        req, st, _, target = plan_tab([list(r) for r in A], [list(r) for r in B], sheet, skip, a.skip_stamps)
+        req, st, _, target = plan_tab([list(r) for r in A], [list(r) for r in B], sheet, skip, a.skip_stamps,
+                                      a.catch_up)
         if not req:
             print(f"{t}: no change ({len(A)} rows)" + "".join(f"; {k} {v}" for k, v in st.items()))
             continue
@@ -643,13 +722,17 @@ def cmd_verify(a):
         X, Y = read_grid(WA[t]), read_grid(ref[t])
         width = max([len(r) for r in X + Y] or [0])
         X, Y = pad(X, width), pad(Y, width)
-        diffs, names, left = [], col_names(Y) if ref is WB else None, 0
+        diffs, names, left, order = [], col_names(Y) if ref is WB else None, 0, 0
         for j in range(max(len(X), len(Y))):
             for c in range(width):
                 x = X[j][c] if j < len(X) else EMPTY
                 y = Y[j][c] if j < len(Y) else EMPTY
                 if names and j < len(Y) and names[j].get(c) in skip:
-                    left += loose(x["value"]) != loose(y["value"])
+                    if loose(x["value"]) != loose(y["value"]):
+                        if sorted(ids_of(x)) == sorted(ids_of(y)):
+                            order += 1
+                        else:
+                            left += 1
                     continue
                 d = [k for k in ("value", "fill", "note", "bold")
                      if (STAMP.sub("", loose(x[k])) != STAMP.sub("", loose(y[k])) if k == "value" else x[k] != y[k])]
@@ -657,7 +740,8 @@ def cmd_verify(a):
                     diffs.append((j + 1, c + 1, {k: (x[k], y[k]) for k in d}))
         bad += len(diffs)
         print(f"{t} vs {name}: rows {len(X)} / {len(Y)}; cells that differ {len(diffs)}"
-              + (f"; {left} cells of the skipped columns wait for the next full update" if left else "")
+              + (f"; skipped list columns: {left} cells still name older ids, {order} have the current ids in "
+                 "another order" if left or order else "")
               + "".join(f"\n    row {j} column {c}: live {list(v.values())[0][0]!r}, expected {list(v.values())[0][1]!r} ({', '.join(v)})"
                         for j, c, v in diffs[:12]))
     print("verified: the live sheet holds the planned result" if not bad else f"NOT the same: {bad} cells differ")
@@ -678,6 +762,9 @@ def main():
     p.add_argument("--max-new", type=int, default=50)
     p.add_argument("--skip-cols", default="", help="comma-separated header names: on rows the sheet already has, "
                    "cells of these columns stay as they are (bulky derived columns wait for the next full update)")
+    p.add_argument("--catch-up", type=int, default=0, metavar="N",
+                   help="with --skip-cols: per tab, rewrite at most N of the skipped cells that still differ after "
+                        "the root swaps (those with other ids first), so the backlog shrinks a little every day")
     p.add_argument("--skip-stamps", action="store_true", help="leave cells whose text differs only in its "
                    "'(updated <time> UTC)' stamp (block title lines whose counts did not change)")
     p.set_defaults(fn=cmd_plan)

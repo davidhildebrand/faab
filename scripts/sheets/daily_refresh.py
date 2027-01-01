@@ -51,6 +51,8 @@ def main():
     ap.add_argument("--skip-bot", action="store_true")
     ap.add_argument("--sheet-ids", default=IDS)
     ap.add_argument("--skip-cols", default=SKIP, help="sheet_plan.py --skip-cols (default: the partner id lists)")
+    ap.add_argument("--catch-up", type=int, default=40,
+                    help="sheet_plan.py --catch-up: list cells rewritten per tab and run, beyond the root swaps")
     a = ap.parse_args()
     log = os.path.join(TMP, f"{utc_stamp()}_daily_refresh.log")
     base = a.base
@@ -81,7 +83,8 @@ def main():
             run("bot issues before vs after", [os.path.join(BOT, "bot_issue_diff.py"), *issues], log, show=80)
     args = [os.path.join(HERE, "sheet_plan.py"), "plan", base, built, "--skip-stamps"]
     if a.skip_cols:
-        args += ["--skip-cols", a.skip_cols]
+        # David 2026-12-31: "Slowly fix the 679 cells with older roots. No need for it to be immediate."
+        args += ["--skip-cols", a.skip_cols, "--catch-up", str(a.catch_up)]
     if os.path.exists(a.sheet_ids):
         args += ["--sheet-ids", a.sheet_ids]
     rc, out = run("plan", args, log, show=60)
