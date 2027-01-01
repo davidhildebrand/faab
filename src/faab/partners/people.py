@@ -115,21 +115,27 @@ def write_users_tab(wb, roster):
     from openpyxl.styles import Font
     want = [[USERS_NOTE], ["initials", "name", "OL team"]] + [list(r) for r in users_rows(roster)]
     ws = wb[USERS_TAB] if USERS_TAB in wb.sheetnames else None
+    lead = 0  # empty rows a person put above the note line stay (2026-12-31: the live tab has one)
     if ws is not None:
         have = [[("" if v is None else str(v).strip()) for v in row] for row in ws.iter_rows(values_only=True)]
         while have and not any(have[-1]):  # Google Sheets pads tabs with empty rows
             have.pop()
+        while have and not any(have[0]):
+            have.pop(0)
+            lead += 1
         have = [r[:len(w)] + [""] * (len(w) - len(r[:len(w)])) for r, w in zip(have, want)] + have[len(want):]
         if have == want:
             return False
         wb.remove(ws)
     ws = wb.create_sheet(USERS_TAB)
+    for _ in range(lead):
+        ws.append([None])
     for row in want:
         ws.append(row)
-    ws["A1"].font = Font(italic=True)
-    for c in ws[2]:
+    ws.cell(1 + lead, 1).font = Font(italic=True)
+    for c in ws[2 + lead]:
         c.font = Font(bold=True)
-    ws.freeze_panes = "A3"
+    ws.freeze_panes = f"A{3 + lead}"
     ws.column_dimensions["A"].width, ws.column_dimensions["B"].width, ws.column_dimensions["C"].width = 10, 30, 10
     return True
 

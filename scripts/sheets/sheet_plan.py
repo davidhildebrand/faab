@@ -1,0 +1,696 @@
+"""Plan an update of the live sheet as a short list of in-place edits, instead of replacing whole tabs.
+
+David 2026-12-31: "If few enough changes occur, maybe you could just change cell-by-cell rather than having to do the
+massive sheet import/export approach?" ... "let's run the daily refresh under a standing go and build the planner".
+
+An update (update_book.py) reads a backup of the live sheet (BASE) and writes a full workbook (BUILT). This script
+compares the two, tab by tab, and writes the difference as Google Sheets batchUpdate requests: rows deleted, rows
+moved, rows inserted, cells changed. Nothing is sent anywhere: it only reads the two files and writes a plan file.
+
+How a tab is planned
+  1. rows of BASE and BUILT are paired: unchanged rows in order, then unchanged rows that moved, then rows with the
+     same 18-digit id (same block title first), then changed title / note lines that sit between paired neighbors;
+  2. BASE rows without a partner are deleted, BUILT rows without one are inserted, and of the paired rows the
+     fewest possible are moved (all rows outside the longest run that is already in order);
+  3. every cell that then still differs is rewritten: value, fill, note, link, bold / italic / underline /
+     strikethrough, text color, number format. A cell nobody changed is never touched, so whatever else it carries
+     (row height, borders, text wrap) stays.
+The requests of one tab are meant to go in ONE batchUpdate call (all or nothing), in the order written.
+
+Self-check: the requests are run on a copy of BASE by a small model of the API (delete / move / insert rows,
+updateCells with a field mask). The plan is only written when the result equals BUILT in every compared property.
+
+Usage (venv python):
+  sheet_plan.py plan BASE.xlsx BUILT.xlsx [--tabs A,B] [--sheet-ids IDS.json] [--out DIR] [--max-kb 120]
+                     [--max-new 50] [--batch-kb 16] [--skip-cols NAME,NAME]
+      -> <tmp>/<stamp>_sheet_plan.json and <stamp>_sheet_plan_<tab>_p<k>of<n>.json (a changed tab's requests, in
+         batches to send in order), a report per tab, and a verdict: 'in place' or 'too big' (more than --max-new
+         inserted rows in the book or more than --max-kb of requests: use the whole-tab route for that update)
+      --skip-cols: on rows the sheet already has, cells of these columns stay as they are (bulky derived columns,
+         such as the partner id lists, then wait for the next whole-tab update); new rows are written whole
+      IDS.json = {"tab name": numeric sheet id} or {"tab name": {"sheetId": n, "rowCount": r, "columnCount": c}}
+      (the live grid, from the spreadsheet's properties: columns are appended first when BUILT is wider); without
+      it the requests carry the tab NAME where the id goes
+  sheet_plan.py verify AFTER.xlsx BUILT.xlsx [--tabs A,B] [--other BEFORE.xlsx] [--skip-cols NAME,NAME]
+      -> after the edits: every planned tab of a new backup against BUILT (values, fills, notes, bold); with
+         --other, every other tab against the backup taken before
+"""
+import argparse
+import bisect
+import datetime
+import difflib
+import json
+import os
+import re
+import sys
+from collections import defaultdict
+
+import openpyxl
+
+from faab.config import TMP
+from faab.partners.sheet import utc_stamp
+
+ID = re.compile(r"\d{18}")
+EPOCH = datetime.datetime(1899, 12, 30)
+NO_FILL = ("", "FFFFFFFF", "00000000", "00FFFFFF")
+NO_COLOR = ("", "FF000000", "00000000")
+PROPS = ("value", "fill", "note", "link", "bold", "italic", "underline", "strike", "color", "numfmt")
+FIELD = {"value": ["userEnteredValue"],
+         "fill": ["userEnteredFormat.backgroundColor", "userEnteredFormat.backgroundColorStyle"],
+         "note": ["note"],
+         "link": ["userEnteredFormat.textFormat.link"],
+         "bold": ["userEnteredFormat.textFormat.bold"],
+         "italic": ["userEnteredFormat.textFormat.italic"],
+         "underline": ["userEnteredFormat.textFormat.underline"],
+         "strike": ["userEnteredFormat.textFormat.strikethrough"],
+         "color": ["userEnteredFormat.textFormat.foregroundColor", "userEnteredFormat.textFormat.foregroundColorStyle"],
+         "numfmt": ["userEnteredFormat.numberFormat"]}
+EMPTY = {"value": None, "fill": "", "note": "", "link": "", "bold": False, "italic": False, "underline": False,
+         "strike": False, "color": "", "numfmt": ""}
+UNKNOWN = "<unknown: inherited by an inserted row>"
+
+
+# ---------------------------------------------------------------- reading a workbook into a plain grid
+
+def _rgb(color, none):
+    v = color.rgb if color is not None and isinstance(color.rgb, str) else ""
+    return "" if v in none else v
+
+
+def _value(v):
+    if isinstance(v, datetime.datetime):
+        return v
+    if isinstance(v, datetime.date):
+        return datetime.datetime(v.year, v.month, v.day)
+    if isinstance(v, bool) or v is None:
+        return v
+    if isinstance(v, (int, float)):
+        return int(v) if float(v).is_integer() else float(v)
+    return str(v)
+
+
+def cell_props(c):
+    f = c.font
+    link = c.hyperlink.target if c.hyperlink is not None and c.hyperlink.target else ""
+    fmt = c.number_format or ""
+    return {"value": _value(c.value),
+            "fill": _rgb(c.fill.fgColor, NO_FILL) if c.fill is not None and c.fill.fill_type == "solid" else "",
+            "note": c.comment.text if c.comment is not None else "",
+            "link": link,
+            "bold": bool(f.b), "italic": bool(f.i),
+            # a link is always underlined and link-colored by the sheet itself: not compared, not written
+            "underline": bool(f.u) and not link, "strike": bool(f.strike),
+            "color": "" if link else _rgb(f.color, NO_COLOR),
+            "numfmt": "" if fmt == "General" else fmt}
+
+
+def is_empty(p):
+    return p["value"] in (None, "") and not p["fill"] and not p["note"]
+
+
+def read_grid(ws):
+    """rows of cell property dicts, up to the last row that holds a value, a fill, or a note; width = max_column"""
+    rows = [[cell_props(c) for c in row] for row in ws.iter_rows()]
+    while rows and all(is_empty(p) for p in rows[-1]):
+        rows.pop()
+    return rows
+
+
+def pad(rows, width):
+    for r in rows:
+        r.extend(dict(EMPTY) for _ in range(width - len(r)))
+    return rows
+
+
+def sig(row):
+    return tuple(tuple(repr(p[k]) for k in PROPS) for p in row)
+
+
+ID_COLS = ("root_id_orig", "root_id_curr", "root_id")
+
+
+def row_keys(rows):
+    """per row: the id that names the row (its root_id_orig, else root_id_curr / root_id, under the header line in
+    force: a line with 'xyz' and an id column), None for titles, headers, and notes; and whether it is a header.
+    A tab without such a header (TwigSub): the first cell that is an 18-digit id. Never just 'the first id in the
+    row': partner columns left of root_id_orig hold ids that many rows share"""
+    keys, heads, idc = [], [], None
+    for r in rows:
+        vals = [p["value"].strip() if isinstance(p["value"], str) else None for p in r]
+        if "xyz" in vals and any(k in vals for k in ID_COLS):
+            idc = next(vals.index(k) for k in ID_COLS if k in vals)
+            keys.append(None)
+            heads.append(True)
+            continue
+        heads.append(False)
+        if idc is None:
+            keys.append(next((v for v in vals if v and ID.fullmatch(v)), None))
+        else:
+            v = vals[idc] if idc < len(vals) else None
+            keys.append(v if v and ID.fullmatch(v) else None)
+    return keys, heads
+
+
+def first_text(row):
+    v = row[0]["value"] if row else None
+    return v if isinstance(v, str) else ""
+
+
+# ---------------------------------------------------------------- pairing rows
+
+def pair_rows(A, B):
+    """{index in A: index in B}, one to one"""
+    sa, sb = [sig(r) for r in A], [sig(r) for r in B]
+    m = {}
+    for blk in difflib.SequenceMatcher(None, sa, sb, autojunk=False).get_matching_blocks():
+        for k in range(blk.size):
+            m[blk.a + k] = blk.b + k
+    used = set(m.values())
+    blank_a = [all(is_empty(p) for p in r) for r in A]
+    blank_b = [all(is_empty(p) for p in r) for r in B]
+    # unchanged rows that moved
+    left = defaultdict(list)
+    for j, s in enumerate(sb):
+        if j not in used and not blank_b[j]:
+            left[s].append(j)
+    for i, s in enumerate(sa):
+        if i not in m and not blank_a[i] and left.get(s):
+            j = left[s].pop(0)
+            m[i] = j
+            used.add(j)
+
+    # rows with the same id: under the same block title first, then anywhere
+    (ka, ha), (kb, hb) = row_keys(A), row_keys(B)
+
+    def titles(rows, keys, heads):
+        out, t = [], ""
+        for r, k, h in zip(rows, keys, heads):
+            if k is None and not h and first_text(r) and not first_text(r).startswith("inclusion criteria:"):
+                t = re.sub(r"\d+", "#", first_text(r))  # a title's counts change from day to day
+            out.append(t)
+        return out
+    ta, tb = titles(A, ka, ha), titles(B, kb, hb)
+    for with_title in (True, False):
+        left = defaultdict(list)
+        for j in range(len(B)):
+            if j not in used and kb[j]:
+                left[(kb[j], tb[j] if with_title else "")].append(j)
+        for i in range(len(A)):
+            k = (ka[i], ta[i] if with_title else "")
+            if i not in m and ka[i] and left.get(k):
+                j = left[k].pop(0)
+                m[i] = j
+                used.add(j)
+    # changed lines without an id (titles, criteria lines) that sit next to a paired neighbor
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(A)):
+            if i in m or ka[i] or blank_a[i]:
+                continue
+            for d in (-1, 1):
+                j = m.get(i + d)
+                if j is None:
+                    continue
+                j -= d
+                if 0 <= j < len(B) and j not in used and not kb[j] and not blank_b[j]:
+                    m[i] = j
+                    used.add(j)
+                    changed = True
+                    break
+    return m
+
+
+def longest_increasing(seq):
+    """positions (indexes into seq) of one longest strictly increasing subsequence"""
+    tails, tails_pos, prev = [], [], [None] * len(seq)
+    for p, x in enumerate(seq):
+        k = bisect.bisect_left(tails, x)
+        if k == len(tails):
+            tails.append(x)
+            tails_pos.append(p)
+        else:
+            tails[k] = x
+            tails_pos[k] = p
+        prev[p] = tails_pos[k - 1] if k else None
+    out, p = [], tails_pos[-1] if tails_pos else None
+    while p is not None:
+        out.append(p)
+        p = prev[p]
+    return set(out)
+
+
+# ---------------------------------------------------------------- requests
+
+def rgb_color(argb):
+    """0..1 floats that come back as the same 8-bit color whether the sheet rounds or truncates them (a plain
+    x / 255 to four places came back one step darker in the 2026-12-31 test: E8 -> E7)"""
+    def ch(i):
+        x = int(argb[i:i + 2], 16)
+        return 0.0 if x == 0 else 1.0 if x == 255 else round((x + 0.25) / 255, 5)
+    return {"red": ch(2), "green": ch(4), "blue": ch(6)}
+
+
+def number_format(fmt):
+    if re.search(r"[ymd]", fmt.replace('"-"', "").lower()) and not re.search(r"[0#]", fmt):
+        return {"type": "DATE", "pattern": fmt}
+    if fmt == "@":
+        return {"type": "TEXT"}
+    return {"type": "NUMBER", "pattern": fmt}
+
+
+def cell_data(p, props):
+    """the CellData for these properties of a cell (a property left out of it is cleared by the field mask)"""
+    d, fmt, tf = {}, {}, {}
+    for k in props:
+        v = p[k]
+        if k == "value" and v is not None and v != "":
+            if isinstance(v, bool):
+                d["userEnteredValue"] = {"boolValue": v}
+            elif isinstance(v, datetime.datetime):
+                d["userEnteredValue"] = {"numberValue": round((v - EPOCH).total_seconds() / 86400, 6)}
+            elif isinstance(v, (int, float)):
+                d["userEnteredValue"] = {"numberValue": v}
+            elif v.startswith("="):
+                d["userEnteredValue"] = {"formulaValue": v}
+            else:
+                d["userEnteredValue"] = {"stringValue": v}
+        elif k == "fill" and v:
+            fmt["backgroundColorStyle"] = {"rgbColor": rgb_color(v)}
+        elif k == "note" and v:
+            d["note"] = v
+        elif k == "link" and v:
+            tf["link"] = {"uri": v}
+        elif k in ("bold", "italic", "underline") and v:
+            tf[k] = True
+        elif k == "strike" and v:
+            tf["strikethrough"] = True
+        elif k == "color" and v:
+            tf["foregroundColorStyle"] = {"rgbColor": rgb_color(v)}
+        elif k == "numfmt" and v:
+            fmt["numberFormat"] = number_format(v)
+    if tf:
+        fmt["textFormat"] = tf
+    if fmt:
+        d["userEnteredFormat"] = fmt
+    return d
+
+
+def mask(props):
+    return ",".join(f for k in PROPS if k in props for f in FIELD[k])
+
+
+def write_cells(sheet, r0, c0, grid, props):
+    """one request that writes these properties of a block of cells (grid = rows of CellData): repeatCell when all
+    the cells get the same thing (a row re-colored, a column of one date), else updateCells"""
+    flat = [cd for row in grid for cd in row]
+    if len(flat) >= 2 and flat[0] and all(cd == flat[0] for cd in flat):  # clearing stays with updateCells (tested)
+        return {"repeatCell": {"range": {"sheetId": sheet, "startRowIndex": r0, "endRowIndex": r0 + len(grid),
+                                         "startColumnIndex": c0, "endColumnIndex": c0 + len(grid[0])},
+                               "cell": flat[0], "fields": mask(props)}}
+    return {"updateCells": {"start": {"sheetId": sheet, "rowIndex": r0, "columnIndex": c0},
+                            "rows": [{"values": row} for row in grid], "fields": mask(props)}}
+
+
+def runs(indexes):
+    """[(start, end)] of consecutive integers (end exclusive)"""
+    out = []
+    for i in sorted(indexes):
+        if out and out[-1][1] == i:
+            out[-1][1] = i + 1
+        else:
+            out.append([i, i + 1])
+    return [tuple(x) for x in out]
+
+
+def col_names(rows):
+    """per row: {column index: header name} of the header line in force above it"""
+    out, names = [], {}
+    for r in rows:
+        vals = [p["value"].strip() if isinstance(p["value"], str) else None for p in r]
+        if "xyz" in vals and any(k in vals for k in ID_COLS):
+            names = {c: v for c, v in enumerate(vals) if v}
+        out.append(names)
+    return out
+
+
+STAMP = re.compile(r"\(updated \d{4}-\d\d-\d\d \d\d:\d\d UTC\)")
+
+
+def only_stamp(a, b):
+    """two cells that differ only in the '(updated <time> UTC)' part of their text (block title lines)"""
+    return (isinstance(a["value"], str) and isinstance(b["value"], str) and a["value"] != b["value"]
+            and STAMP.sub("", a["value"]) == STAMP.sub("", b["value"])
+            and all(a[k] == b[k] for k in PROPS if k != "value"))
+
+
+def plan_tab(A, B, sheet, skip=(), stamps=False):
+    """(requests, stats, pairing, target) that turn grid A into the target: B, except that on paired rows the cells
+    of the columns named in `skip` stay as they are in A, and with `stamps` so do the cells whose text differs
+    only in its '(updated <time> UTC)' stamp"""
+    width = max([len(r) for r in A + B] or [0])
+    A, B = pad(A, width), pad(B, width)
+    m = pair_rows(A, B)
+    req, st = [], defaultdict(int)
+    if skip or stamps:
+        names = col_names(B)
+        for i, j in m.items():
+            for c in range(width):
+                if A[i][c] == B[j][c]:
+                    continue
+                if names[j].get(c) in skip:
+                    B[j][c] = dict(A[i][c])
+                    st["cells left for the next full update"] += 1
+                elif stamps and only_stamp(A[i][c], B[j][c]):
+                    B[j][c] = dict(A[i][c])
+                    st["title lines with only a new time stamp, left"] += 1
+
+    def dim(s, e):
+        return {"sheetId": sheet, "dimension": "ROWS", "startIndex": s, "endIndex": e}
+    # 1. deletes, from the bottom up
+    for s, e in reversed(runs(i for i in range(len(A)) if i not in m)):
+        req.append({"deleteDimension": {"range": dim(s, e)}})
+        st["rows deleted"] += e - s
+    # 2. moves: the paired rows in BUILT order; those outside the longest run already in order move
+    cur = sorted(m)                                   # the surviving BASE rows, in sheet order
+    target = sorted(m, key=lambda i: m[i])            # the same rows in BUILT order
+    keep = longest_increasing(target)
+    rank = {i: n for n, i in enumerate(cur)}
+    k = 0
+    while k < len(target):
+        if k in keep:
+            k += 1
+            continue
+        n = 1                                          # a run that is consecutive on the sheet and in BUILT
+        while k + n < len(target) and (k + n) not in keep and rank[target[k + n]] == rank[target[k + n - 1]] + 1:
+            n += 1
+        block = target[k:k + n]
+        s = cur.index(block[0])
+        assert cur[s:s + n] == block, "a moved run is no longer in one piece"
+        d = cur.index(target[k - 1]) + 1 if k else 0   # right after the row that precedes it in BUILT
+        if d not in (s, s + n):
+            req.append({"moveDimension": {"source": dim(s, s + n), "destinationIndex": d}})
+            st["rows moved"] += n
+            st["moves"] += 1
+            del cur[s:s + n]
+            d = d if d < s else d - n
+            cur[d:d] = block
+        k += n
+    assert cur == target, "the moves do not give BUILT's order"
+    # 3. inserts, top down: each new row lands on its BUILT row number
+    new = [j for j in range(len(B)) if j not in set(m.values())]
+    for s, e in runs(new):
+        req.append({"insertDimension": {"range": dim(s, e), "inheritFromBefore": s > 0}})
+        st["rows inserted"] += e - s
+    # 4. cells: a new row is written whole; elsewhere only the properties that differ, in column runs
+    back = {j: i for i, j in m.items()}
+    for s, e in runs(new):
+        rows = []
+        for j in range(s, e):
+            rows.append({"values": [cell_data(B[j][c], PROPS) for c in range(width)]})
+            st["cells written in new rows"] += sum(1 for c in range(width) if B[j][c] != EMPTY)
+        req.append({"updateCells": {"start": {"sheetId": sheet, "rowIndex": s, "columnIndex": 0},
+                                    "rows": rows, "fields": mask(PROPS)}})
+    todo = defaultdict(dict)                           # column -> {row in BUILT: tuple of differing properties}
+    for j in range(len(B)):
+        if j not in back:
+            continue
+        a = A[back[j]]
+        for c in range(width):
+            diff = tuple(k_ for k_ in PROPS if a[c][k_] != B[j][c][k_])
+            if diff:
+                todo[c][j] = diff
+                st["cells changed"] += 1
+                for k_ in diff:
+                    st[f"  {k_}"] += 1
+    # side-by-side cells of one row with the same change (a whole row re-colored, a label and its SeaTable copy) go
+    # in one request; the rest go in runs down each column
+    by_row = defaultdict(dict)
+    for c in todo:
+        for j, props in todo[c].items():
+            by_row[j][c] = props
+    for j in sorted(by_row):
+        cs = sorted(by_row[j])
+        k = 0
+        while k < len(cs):
+            n = 1
+            while k + n < len(cs) and cs[k + n] == cs[k] + n and by_row[j][cs[k + n]] == by_row[j][cs[k]]:
+                n += 1
+            if n >= 2:
+                props = by_row[j][cs[k]]
+                req.append(write_cells(sheet, j, cs[k], [[cell_data(B[j][c], props) for c in cs[k:k + n]]], props))
+                for c in cs[k:k + n]:
+                    del todo[c][j]
+            k += n
+    for c in sorted(todo):
+        js = sorted(todo[c])
+        k = 0
+        while k < len(js):
+            n = 1
+            while k + n < len(js) and js[k + n] == js[k] + n and todo[c][js[k + n]] == todo[c][js[k]]:
+                n += 1
+            props = todo[c][js[k]]
+            req.append(write_cells(sheet, js[k], c, [[cell_data(B[j][c], props)] for j in js[k:k + n]], props))
+            k += n
+    return req, dict(st), m, B
+
+
+# ---------------------------------------------------------------- a small model of the API, for the self-check
+
+def simulate(A, req, width):
+    g = [[as_written(p) for p in r] for r in pad([list(r) for r in A], width)]
+    for r in req:
+        (op, body), = r.items()
+        if op == "deleteDimension":
+            del g[body["range"]["startIndex"]:body["range"]["endIndex"]]
+        elif op == "moveDimension":
+            s, e, d = body["source"]["startIndex"], body["source"]["endIndex"], body["destinationIndex"]
+            assert 0 <= s < e <= len(g) and not s < d < e, f"bad move {body}"
+            block = g[s:e]
+            del g[s:e]
+            d = d if d <= s else d - (e - s)           # the destination is given in the numbering BEFORE the move
+            g[d:d] = block
+        elif op == "insertDimension":
+            s, e = body["range"]["startIndex"], body["range"]["endIndex"]
+            assert 0 <= s <= len(g), f"bad insert {body}"
+            g[s:s] = [[{k: UNKNOWN for k in PROPS} for _ in range(width)] for _ in range(e - s)]
+        elif op in ("updateCells", "repeatCell"):
+            fields = set(body["fields"].split(","))
+            props = [k for k in PROPS if set(FIELD[k]) <= fields]
+            assert {f for k in props for f in FIELD[k]} == fields, f"field mask not understood: {body['fields']}"
+            if op == "repeatCell":
+                rg = body["range"]
+                for j in range(rg["startRowIndex"], rg["endRowIndex"]):
+                    for c in range(rg["startColumnIndex"], rg["endColumnIndex"]):
+                        g[j][c].update(from_cell_data(body["cell"], props))
+                continue
+            r0, c0 = body["start"]["rowIndex"], body["start"]["columnIndex"]
+            for dr, row in enumerate(body["rows"]):
+                for dc, cd in enumerate(row["values"]):
+                    g[r0 + dr][c0 + dc].update(from_cell_data(cd, props))
+        else:
+            raise AssertionError(f"unknown request {op}")
+    return g
+
+
+def from_cell_data(cd, props):
+    fmt = cd.get("userEnteredFormat", {})
+    tf = fmt.get("textFormat", {})
+    out = {}
+    for k in props:
+        if k == "value":
+            v = cd.get("userEnteredValue")
+            out[k] = None if v is None else next(iter(v.values()))
+        elif k == "fill":
+            out[k] = fmt.get("backgroundColorStyle", {}).get("rgbColor")
+        elif k == "note":
+            out[k] = cd.get("note", "")
+        elif k == "link":
+            out[k] = tf.get("link", {}).get("uri", "")
+        elif k in ("bold", "italic", "underline"):
+            out[k] = bool(tf.get(k))
+        elif k == "strike":
+            out[k] = bool(tf.get("strikethrough"))
+        elif k == "color":
+            out[k] = tf.get("foregroundColorStyle", {}).get("rgbColor")
+        elif k == "numfmt":
+            out[k] = fmt.get("numberFormat")
+    return out
+
+
+def as_written(p):
+    """a grid cell in the form the model holds after a write (so both sides compare alike)"""
+    return from_cell_data(cell_data(p, PROPS), PROPS)
+
+
+def same_after(A, B, req):
+    width = max([len(r) for r in A + B] or [0])
+    g = simulate(A, req, width)
+    B = pad(B, width)
+    if len(g) != len(B):
+        return f"{len(g)} rows after the requests, BUILT has {len(B)}"
+    for j, (x, y) in enumerate(zip(g, B)):
+        for c in range(width):
+            want = as_written(y[c])
+            if x[c] != want:
+                return f"row {j + 1} column {c + 1}: after the requests {x[c]}, BUILT {want}"
+    return ""
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_plan(a):
+    WA, WB = openpyxl.load_workbook(a.base), openpyxl.load_workbook(a.built)
+    ids = json.load(open(a.sheet_ids)) if a.sheet_ids else {}
+    tabs = [t for t in (a.tabs.split(",") if a.tabs else WB.sheetnames) if t in WA.sheetnames and t in WB.sheetnames]
+    for t in WB.sheetnames:
+        if t not in WA.sheetnames:
+            print(f"{t}: only in BUILT (a new tab is not planned here)")
+    for t in WA.sheetnames:
+        if t not in WB.sheetnames:
+            print(f"{t}: only in BASE (left alone)")
+    stamp, out, total_kb, total_new, files = utc_stamp(), {}, 0.0, 0, {}
+    skip = {x.strip() for x in a.skip_cols.split(",") if x.strip()}
+    for t in tabs:
+        A, B = read_grid(WA[t]), read_grid(WB[t])
+        # blank rows above a tab's first line stay (David 2026-12-31: "Keep all blank first rows. I added those ...
+        # If someone accidentally types when opening a sheet, it often goes on the first row")
+        lead_a, lead_b = (next((n for n, r in enumerate(g) if not all(is_empty(p) for p in r)), 0) for g in (A, B))
+        if lead_b < lead_a:
+            B = [[dict(p) for p in r] for r in A[:lead_a - lead_b]] + B  # as they are on the sheet, format and all
+            print(f"{t}: BUILT lost {lead_a - lead_b} blank first row(s); kept in the plan")
+        info = ids.get(t, t)
+        sheet = info["sheetId"] if isinstance(info, dict) else info
+        req, st, _, target = plan_tab([list(r) for r in A], [list(r) for r in B], sheet, skip, a.skip_stamps)
+        if not req:
+            print(f"{t}: no change ({len(A)} rows)" + "".join(f"; {k} {v}" for k, v in st.items()))
+            continue
+        bad = same_after(A, target, req)
+        if bad:
+            sys.exit(f"{t}: SELF-CHECK FAILED, no plan written: {bad}")
+        if isinstance(info, dict):  # the live grid: wide and long enough for the plan?
+            width = max(len(r) for r in A + B)
+            if len(A) > info["rowCount"]:
+                sys.exit(f"{t}: BASE has {len(A)} rows, the live tab only {info['rowCount']}: the tab ids file is stale")
+            if width > info["columnCount"]:
+                req.insert(0, {"appendDimension": {"sheetId": sheet, "dimension": "COLUMNS",
+                                                   "length": width - info["columnCount"]}})
+                st["columns appended"] = width - info["columnCount"]
+        kb = len(json.dumps(req, ensure_ascii=False, separators=(",", ":"))) / 1000
+        total_kb += kb
+        total_new += st.get("rows inserted", 0)
+        out[t] = {"sheetId": sheet, "rows_base": len(A), "rows_built": len(B), "stats": st, "kb": round(kb, 1),
+                  "requests": req}
+        print(f"{t}: rows {len(A)} -> {len(B)}; {len(req)} requests, {kb:.1f} kB; self-check passed")
+        print("   " + "; ".join(f"{k.strip()} {v}" for k, v in st.items()))
+    verdict = "in place" if total_new <= a.max_new and total_kb <= a.max_kb else "too big"
+    print(f"total: {len(out)} tabs change, {total_new} rows inserted, {total_kb:.1f} kB of requests -> {verdict}"
+          + ("" if verdict == "in place" else f" (limits: {a.max_new} new rows, {a.max_kb} kB): use the whole-tab route"))
+    if not out:
+        return
+    os.makedirs(a.out, exist_ok=True)
+    path = os.path.join(a.out, f"{stamp}_sheet_plan.json")
+    for t, d in out.items():
+        # a tab's requests in order, cut into batches of at most --batch-kb: they must be sent in this order, each
+        # batch whole (a batch is all or nothing; between batches the tab is in a valid in-between state)
+        parts, size = [[]], 0
+        for r in d["requests"]:
+            n = len(json.dumps(r, ensure_ascii=False, separators=(",", ":")))
+            if parts[-1] and size + n > a.batch_kb * 1000:
+                parts.append([])
+                size = 0
+            parts[-1].append(r)
+            size += n
+        files[t] = []
+        for k, part in enumerate(parts, 1):
+            p_ = os.path.join(a.out, f"{stamp}_sheet_plan_{re.sub(r'[^A-Za-z0-9]+', '_', t)}_p{k}of{len(parts)}.json")
+            with open(p_, "w", encoding="utf-8") as f:
+                json.dump(part, f, ensure_ascii=False, separators=(",", ":"))
+            files[t].append(p_)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"base": os.path.abspath(a.base), "built": os.path.abspath(a.built), "verdict": verdict,
+                   "sheet_ids_known": bool(ids), "tabs": {t: {k: v for k, v in d.items() if k != "requests"}
+                                                          | {"request_files": files[t]} for t, d in out.items()},
+                   "skip_cols": sorted(skip)},
+                  f, ensure_ascii=False, indent=1)
+    print(f"plan {path}")
+    for t, ps in files.items():
+        print(f"  requests for {t}: " + " ".join(os.path.basename(p) for p in ps))
+
+
+def loose(v):
+    if v is None:
+        return ""
+    if isinstance(v, datetime.datetime):
+        return f"{v:%Y-%m-%d}"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    if isinstance(v, float):
+        return f"{v:.6g}"
+    return str(v).strip()
+
+
+def cmd_verify(a):
+    WA, WB = openpyxl.load_workbook(a.after), openpyxl.load_workbook(a.built)
+    WO = openpyxl.load_workbook(a.other) if a.other else None
+    planned = a.tabs.split(",") if a.tabs else WB.sheetnames
+    skip = {x.strip() for x in a.skip_cols.split(",") if x.strip()}
+    bad = 0
+    for t in WA.sheetnames:
+        ref, name = (WB, "BUILT") if t in planned and t in WB.sheetnames else (WO, "the backup before")
+        if ref is None or t not in ref.sheetnames:
+            continue
+        X, Y = read_grid(WA[t]), read_grid(ref[t])
+        width = max([len(r) for r in X + Y] or [0])
+        X, Y = pad(X, width), pad(Y, width)
+        diffs, names, left = [], col_names(Y) if ref is WB else None, 0
+        for j in range(max(len(X), len(Y))):
+            for c in range(width):
+                x = X[j][c] if j < len(X) else EMPTY
+                y = Y[j][c] if j < len(Y) else EMPTY
+                if names and j < len(Y) and names[j].get(c) in skip:
+                    left += loose(x["value"]) != loose(y["value"])
+                    continue
+                d = [k for k in ("value", "fill", "note", "bold")
+                     if (STAMP.sub("", loose(x[k])) != STAMP.sub("", loose(y[k])) if k == "value" else x[k] != y[k])]
+                if d:
+                    diffs.append((j + 1, c + 1, {k: (x[k], y[k]) for k in d}))
+        bad += len(diffs)
+        print(f"{t} vs {name}: rows {len(X)} / {len(Y)}; cells that differ {len(diffs)}"
+              + (f"; {left} cells of the skipped columns wait for the next full update" if left else "")
+              + "".join(f"\n    row {j} column {c}: live {list(v.values())[0][0]!r}, expected {list(v.values())[0][1]!r} ({', '.join(v)})"
+                        for j, c, v in diffs[:12]))
+    print("verified: the live sheet holds the planned result" if not bad else f"NOT the same: {bad} cells differ")
+    sys.exit(1 if bad else 0)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("plan")
+    p.add_argument("base")
+    p.add_argument("built")
+    p.add_argument("--tabs", default="")
+    p.add_argument("--sheet-ids")
+    p.add_argument("--out", default=TMP)
+    p.add_argument("--max-kb", type=float, default=120.0)
+    p.add_argument("--batch-kb", type=float, default=16.0, help="largest request batch written to one file")
+    p.add_argument("--max-new", type=int, default=50)
+    p.add_argument("--skip-cols", default="", help="comma-separated header names: on rows the sheet already has, "
+                   "cells of these columns stay as they are (bulky derived columns wait for the next full update)")
+    p.add_argument("--skip-stamps", action="store_true", help="leave cells whose text differs only in its "
+                   "'(updated <time> UTC)' stamp (block title lines whose counts did not change)")
+    p.set_defaults(fn=cmd_plan)
+    v = sub.add_parser("verify")
+    v.add_argument("after")
+    v.add_argument("built")
+    v.add_argument("--tabs", default="")
+    v.add_argument("--other")
+    v.add_argument("--skip-cols", default="", help="the plan's --skip-cols: those cells are counted, not compared")
+    v.set_defaults(fn=cmd_verify)
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
