@@ -35,7 +35,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from faab.config import fig
+from faab.config import DATA, fig
 from faab.partners.sheet import utc_stamp
 
 CACHE = fig("t4t5_tab_dotprops.pkl")
@@ -237,6 +237,7 @@ TAB = "T4T5s"
 
 SKELS = fig("t4t5_tab_skels.pkl")
 POINTS_TSV = fig("t4t5_tab_points.tsv")
+NOT_T4T5_TSV = os.path.join(DATA, "t4t5s_not_t4t5.tsv")  # cells a person found not to be a T4/T5: never on the tab
 SK_BATCH = 40
 
 
@@ -390,9 +391,18 @@ def cmd_build(a):
     print(f"points on {len(O)} of {len(T)} cells; roots changed since the checkpoint: "
           f"{sum(root_now[k] != k for k in root_now)}", flush=True)
     SR = sheet_rows(a.book)
+    # cells a person found not to be a T4/T5 (data/t4t5s_not_t4t5.tsv; 2027-01-01, 648518347544301978): left out of
+    # the tab, by the checkpoint root or the root now (a cell edited since then: check its xyz in the file by hand)
+    not_t = set(pd.read_csv(NOT_T4T5_TSV, sep="\t", dtype=str).root_id) if os.path.exists(NOT_T4T5_TSV) else set()
+    left_out = [x.root for x in T.itertuples(index=False) if x.root in not_t or root_now.get(x.root) in not_t]
+    if not_t:
+        print(f"not T4/T5 by a person's check ({os.path.basename(NOT_T4T5_TSV)}): {len(left_out)} of {len(not_t)} listed "
+              f"cells met and left out", flush=True)
     recs = []
     for x in T.itertuples(index=False):
         r = x.root
+        if r in left_out:
+            continue
         cur = root_now.get(r) or r
         cur = r if cur == "0" else cur
         s_ = st.loc[cur] if cur in st.index else (st.loc[r] if r in st.index else None)

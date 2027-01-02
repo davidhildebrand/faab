@@ -14,6 +14,8 @@ in the lobula plate). In the given workbook (David's latest backup), edited in p
   - --keep-worked (David 2026-11-09: keep proofread input rows in a separate subtable, leave in-progress rows for the
     proofreaders to finish): rows with any status but NEW / blank (the target's row too) move to a new block 'not a
     T4/T5 target' above the notes at the bottom instead of being removed; references follow them.
+Not done here (2027-01-01, 648518347544301978): T4T5-2 rows that now feed no T4T5-1 row are left for the next
+membership check (update_book), and the cell's row on the T4T5s tab is left for a separate step.
 Writes figures/sheets/<stamp>_FAABopticlobetargets-<tab>.xlsx per changed tab, the removed rows to
 figures/sheets/<stamp>_FAABopticlobetargets-PRg1toT4T5_dropped.tsv (status / proofreader / notes kept for the record),
 the full workbook to tmp/ and the change log next to the exports.
@@ -130,7 +132,9 @@ def main():
             continue
         if tg == [root]:
             remove(x, f"input only to {root} (not a T4/T5)", "input")
-            h = B.header_row(a.tab, x["row"]) - 1  # the block title sits above the header
+            h = B.header_row(a.tab, x["row"]) - 1  # the block title sits above the header ...
+            while h > 1 and s(ws.cell(h, 1).value).startswith("inclusion criteria"):
+                h -= 1  # ... and above the 'inclusion criteria:' line (2027-01-01: its 'PR+2 cells' was read as a count)
             blocks_dropped[h] = blocks_dropped.get(h, 0) + 1
             continue
         k = tg.index(root)

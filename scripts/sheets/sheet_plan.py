@@ -17,12 +17,21 @@ How a tab is planned
      (row height, borders, text wrap) stays.
 The requests of one tab are meant to go in ONE batchUpdate call (all or nothing), in the order written.
 
+Kept small (David 2027-01-02: "Make the changes in place when possible ... Even if you execute them slowly over time
+that is fine and better than entire tab removals"):
+  - a block that is re-sorted gets a temporary last column of row ranks, one sortRange, and the column is deleted
+    again, all in one batch, when that is shorter than single moves. Title, header, and note lines never move this way;
+  - whole-number columns with many changes are pasted as text runs (pasteData, values only);
+  - an id that left every list of a column is taken out of them with one findReplace (regular expression);
+  - a partner list that waits (--skip-cols) never gets out of step with its nsyn list ("its synapses onto each of
+    them, in that order"): if the waiting list would not pair up with the new nsyn, it is written now.
+
 Self-check: the requests are run on a copy of BASE by a small model of the API (delete / move / insert rows,
 updateCells with a field mask). The plan is only written when the result equals BUILT in every compared property.
 
 Usage (venv python):
-  sheet_plan.py plan BASE.xlsx BUILT.xlsx [--tabs A,B] [--sheet-ids IDS.json] [--out DIR] [--max-kb 120]
-                     [--max-new 50] [--batch-kb 16] [--skip-cols NAME,NAME [--catch-up N]] [--skip-stamps]
+  sheet_plan.py plan BASE.xlsx BUILT.xlsx [--tabs A,B] [--sheet-ids IDS.json] [--out DIR] [--max-kb 250]
+                     [--max-new 150] [--batch-kb 16] [--skip-cols NAME,NAME [--catch-up N]] [--skip-stamps]
       -> <tmp>/<stamp>_sheet_plan.json and <stamp>_sheet_plan_<tab>_p<k>of<n>.json (a changed tab's requests, in
          batches to send in order), a report per tab, and a verdict: 'in place' or 'too big' (more than --max-new
          inserted rows in the book or more than --max-kb of requests: use the whole-tab route for that update)
@@ -372,6 +381,15 @@ def id_swaps(A, B, m, names, skip, width):
     swaps = {x: next(iter(ys)) for x, ys in cand.items() if len(ys) == 1}
     in_b = {t for r in B for c in cols for t in ids_of(r[c])}
     swaps = {x: y for x, y in swaps.items() if x not in in_b and y not in swaps}
+    # 2027-01-02: two lists of one id each can differ because one partner left and another joined; such a pair is no
+    # replaced root. A swap must be right in EVERY list that names the old id: BUILT has the new one there, and the
+    # list does not hold it already (a first version would have renamed CT1 to an unrelated cell)
+    for i, j in m.items():
+        for c in cols:
+            ta = set(ids_of(A[i][c]))
+            for x in [x for x in ta if x in swaps]:
+                if swaps[x] in ta or swaps[x] not in ids_of(B[j][c]):
+                    del swaps[x]
     for i, j in m.items():  # cells of these columns under another header: must come out as BUILT has them
         for c in cols:
             if names[j].get(c) not in skip and isinstance(A[i][c]["value"], str):
@@ -388,58 +406,78 @@ def swapped(value, swaps):
     return value
 
 
-def plan_tab(A, B, sheet, skip=(), stamps=False, catch_up=0):
-    """(requests, stats, pairing, target) that turn grid A into the target: B, except that
-    - on paired rows the cells of the columns named in `skip` (bulky lists of partner ids) are not rewritten: roots
-      replaced one for one are swapped in place by findReplace (id_swaps), and of the cells that then still differ
-      from B at most `catch_up` are written whole (those with other ids first, then those only in another order);
-    - with `stamps`, cells whose text differs only in its '(updated <time> UTC)' stamp stay"""
-    width = max([len(r) for r in A + B] or [0])
-    A, B = pad(A, width), pad(B, width)
-    m = pair_rows(A, B)
-    req, st = [], defaultdict(int)
-    swaps, swap_cols, after = {}, [], {}   # after: {(row in A, column): the cell's text once the swaps ran}
-    if skip or stamps:
-        names = col_names(B)
-        if skip:
-            swaps, swap_cols = id_swaps(A, B, m, names, skip, width)
-        cols = {c for s, e in swap_cols for c in range(s, e)}
-        later = []
-        for i, j in m.items():
-            for c in range(width):
-                a = A[i][c]
-                if swaps and c in cols and isinstance(a["value"], str) and swapped(a["value"], swaps) != a["value"]:
-                    after[(i, c)] = a = {**a, "value": swapped(a["value"], swaps)}
-                if a == B[j][c]:
-                    if (i, c) in after:
-                        st["list cells made current by replacing a root"] += 1
-                    continue
-                if names[j].get(c) in skip:
-                    same_ids = set(ids_of(a)) == set(ids_of(B[j][c])) and len(ids_of(a)) == len(ids_of(B[j][c]))
-                    later.append((same_ids, j, c, i, a))
-                elif stamps and only_stamp(a, B[j][c]):
-                    B[j][c] = dict(a)
-                    st["title lines with only a new time stamp, left"] += 1
-        later.sort(key=lambda x: x[:3])
-        for n, (same_ids, j, c, i, a) in enumerate(later):
-            if n < catch_up:
-                st["list cells rewritten (catch-up)"] += 1
-                continue
-            B[j][c] = dict(a)
-            st["list cells with current ids in another order, left" if same_ids
-               else "list cells with older ids, left for later"] += 1
+PAIR = {"T4T5-1": "T4T5_root_id", "notT4T5-1": "T4T5_root_id", "T4T5-2": "T4T5-1_root_id",
+        "PR+2": "hop1_root_id"}   # hop -> the list its nsyn cell counts, one number per listed id
 
-    def dim(s, e):
-        return {"sheetId": sheet, "dimension": "ROWS", "startIndex": s, "endIndex": e}
-    # 1. deletes, from the bottom up
-    for s, e in reversed(runs(i for i in range(len(A)) if i not in m)):
-        req.append({"deleteDimension": {"range": dim(s, e)}})
-        st["rows deleted"] += e - s
-    # 2. moves: the paired rows in BUILT order; those outside the longest run already in order move
-    cur = sorted(m)                                   # the surviving BASE rows, in sheet order
-    target = sorted(m, key=lambda i: m[i])            # the same rows in BUILT order
-    keep = longest_increasing(target)
+
+def counts_of(p):
+    return [x.strip() for x in str("" if p["value"] is None else p["value"]).split(",") if x.strip()]
+
+
+def out_of_step(a, rowB, names, c):
+    """would list cell `a` (left as it is in column c) stand next to an nsyn list that counts other ids?"""
+    at = {h: k for k, h in names.items()}
+    if "hop" not in at or "nsyn" not in at or PAIR.get(str(rowB[at["hop"]]["value"] or "").strip()) != names.get(c):
+        return False
+    ns, old, new = counts_of(rowB[at["nsyn"]]), ids_of(a), ids_of(rowB[c])
+    return len(new) == len(ns) and (len(old) != len(ns) or dict(zip(old, ns)) != dict(zip(new, ns)))
+
+
+def drop_rx(x):
+    return f"{x}, |, {x}|^{x}$"
+
+
+def dropped(value, gone):
+    for x in gone:
+        if value and x in value:
+            value = re.sub(drop_rx(x), "", value)
+    return value or None
+
+
+def id_drops(A, B, m, names, skip, least=3):
+    """{column: {id: end row}}: ids that left every list of a skipped column down to that BUILT row (exclusive) and
+    that at least `least` paired rows still name there. One findReplace takes each of them out"""
+    out = {}
+    for c in sorted({c for nm in names for c, h in nm.items() if h in skip}):
+        first, hits = {}, defaultdict(list)
+        for j, r in enumerate(B):
+            for x in ids_of(r[c]):
+                first.setdefault(x, j)
+        for i, j in m.items():
+            for x in set(ids_of(A[i][c])) - set(ids_of(B[j][c])):
+                hits[x].append(j)
+        for x, js in hits.items():
+            end = first.get(x, len(B))
+            ok = [j for j in js if j < end]
+            # above `end` the id may only stand in list cells of the skipped columns
+            if len(ok) >= least and all(names[j].get(c) in skip for j in ok):
+                out.setdefault(c, {})[x] = end
+    return out
+
+
+def sort_block(sheet, lo, order, col):
+    """requests that put rows lo.. into `order` (order[k] = new place of the k-th row, from 0) through a temporary
+    column `col` (one past the grid): append it, paste the ranks, sort, delete it. Sent in one batch"""
+    hi = lo + len(order)
+    return [{"appendDimension": {"sheetId": sheet, "dimension": "COLUMNS", "length": 1}},
+            {"pasteData": {"coordinate": {"sheetId": sheet, "rowIndex": lo, "columnIndex": col},
+                           "data": "\n".join(str(n + 1) for n in order), "type": "PASTE_VALUES", "delimiter": "\t"}},
+            {"sortRange": {"range": {"sheetId": sheet, "startRowIndex": lo, "endRowIndex": hi, "startColumnIndex": 0,
+                                     "endColumnIndex": col + 1},
+                           "sortSpecs": [{"dimensionIndex": col, "sortOrder": "ASCENDING"}]}},
+            {"deleteDimension": {"range": {"sheetId": sheet, "dimension": "COLUMNS", "startIndex": col,
+                                           "endIndex": col + 1}}}]
+
+
+def jbytes(x):
+    return len(json.dumps(x, ensure_ascii=False, separators=(",", ":")))
+
+
+def moves_for(cur, target, sheet, dim, st):
+    """moveDimension requests that turn the row order `cur` into `target` (the same rows), fewest rows moved"""
+    req, cur = [], list(cur)
     rank = {i: n for n, i in enumerate(cur)}
+    keep = longest_increasing([rank[i] for i in target])
     k = 0
     while k < len(target):
         if k in keep:
@@ -461,6 +499,152 @@ def plan_tab(A, B, sheet, skip=(), stamps=False, catch_up=0):
             cur[d:d] = block
         k += n
     assert cur == target, "the moves do not give BUILT's order"
+    return req
+
+
+def order_rows(A, cur, target, sheet, dim, st, grid_cols):
+    """requests that turn the row order `cur` into `target`. With the grid's width known, rows that change block are
+    moved, and each block (the rows between two lines that are no data row) is then moved or sorted, whichever is
+    shorter; else, or when those lines change order, single moves only"""
+    plain_st = defaultdict(int)
+    plain = moves_for(cur, target, sheet, dim, plain_st)
+    keys, _ = row_keys(A)
+    lines = [i for i in cur if keys[i] is None]
+    best, best_st = plain, plain_st
+    if grid_cols and len(plain) > 20 and lines == [i for i in target if keys[i] is None]:
+        def split(rows):
+            out, at = {None: []}, None
+            for i in rows:
+                if keys[i] is None:
+                    at = i
+                    out[at] = []
+                else:
+                    out[at].append(i)
+            return out
+        goal, have, req, s2, now = split(target), split(cur), [], defaultdict(int), list(cur)
+        home = {i: b for b, rows in goal.items() for i in rows}
+        for b, rows in have.items():
+            for i in rows:
+                if home[i] != b:                       # to the top of its new block; the block's own order comes next
+                    s = now.index(i)
+                    d = now.index(home[i]) + 1 if home[i] is not None else 0
+                    req.append({"moveDimension": {"source": dim(s, s + 1), "destinationIndex": d}})
+                    s2["rows moved"] += 1
+                    s2["moves"] += 1
+                    now.pop(s)
+                    now.insert(d if d < s else d - 1, i)
+        have = split(now)
+        for b in goal:
+            if have[b] == goal[b]:
+                continue
+            n0 = next(n for n in range(len(goal[b])) if have[b][n] != goal[b][n])
+            n1 = next(n for n in range(len(goal[b]), 0, -1) if have[b][n - 1] != goal[b][n - 1])
+            old, new = have[b][n0:n1], goal[b][n0:n1]
+            lo = now.index(old[0])
+            assert now[lo:lo + len(old)] == old
+            place = {i: n for n, i in enumerate(new)}
+            s_req = sort_block(sheet, lo, [place[i] for i in old], grid_cols)
+            s3 = defaultdict(int)
+            m_req = moves_for(old, new, sheet, lambda s, e, lo=lo: dim(s + lo, e + lo), s3)
+            for r in m_req:
+                r["moveDimension"]["destinationIndex"] += lo
+            if jbytes(m_req) <= jbytes(s_req):
+                req += m_req
+                for k_, v in s3.items():
+                    s2[k_] += v
+            else:
+                req += s_req
+                s2["blocks re-sorted"] += 1
+                s2["rows in re-sorted blocks"] += len(old)
+            now[lo:lo + len(old)] = new
+        assert now == target, "the block sorts do not give BUILT's order"
+        if jbytes(req) < jbytes(plain):
+            best, best_st = req, s2
+    for k_, v in best_st.items():
+        st[k_] += v
+    return best
+
+
+def paste_runs(todo, B, c, join=40, least=6):
+    """runs [s, e) of BUILT rows of column c to paste as whole numbers: every cell in them is a whole number or blank
+    in BUILT, a blank is never a change (pasting a blank may or may not clear), only values differ"""
+    def good(j):
+        v = B[j][c]["value"]
+        if j in todo:
+            return todo[j] == ("value",) and isinstance(v, int) and not isinstance(v, bool)
+        return v is None or (isinstance(v, int) and not isinstance(v, bool))
+    out = []
+    for j in sorted(j for j in todo if good(j)):
+        if out and j - out[-1][1] < join and all(good(k) for k in range(out[-1][1], j)):
+            out[-1][1] = j + 1
+            out[-1][2] += 1
+        else:
+            out.append([j, j + 1, 1])
+    return [(s, e) for s, e, n in out if n >= least]
+
+
+def plan_tab(A, B, sheet, skip=(), stamps=False, catch_up=0, grid_cols=0):
+    """(requests, stats, pairing, target) that turn grid A into the target: B, except that
+    - on paired rows the cells of the columns named in `skip` (bulky lists of partner ids) are not rewritten: roots
+      replaced one for one are swapped in place by findReplace (id_swaps), and of the cells that then still differ
+      from B at most `catch_up` are written whole (those with other ids first, then those only in another order);
+    - with `stamps`, cells whose text differs only in its '(updated <time> UTC)' stamp stay"""
+    width = max([len(r) for r in A + B] or [0])
+    A, B = pad(A, width), pad(B, width)
+    m = pair_rows(A, B)
+    req, st = [], defaultdict(int)
+    swaps, swap_cols, after, drops = {}, [], {}, {}  # after: {(row in A, column): the cell once the swaps ran}
+    if skip or stamps:
+        names = col_names(B)
+        if skip:
+            swaps, swap_cols = id_swaps(A, B, m, names, skip, width)
+            in_swap = {c for s, e in swap_cols for c in range(s, e)}
+            SA = [[{**p, "value": swapped(p["value"], swaps)} if c in in_swap and isinstance(p["value"], str) else p
+                   for c, p in enumerate(r)] for r in A] if swaps else A
+            drops = id_drops(SA, B, m, names, skip)
+        cols = {c for s, e in swap_cols for c in range(s, e)}
+        later = []
+        for i, j in m.items():
+            for c in range(width):
+                a = A[i][c]
+                if swaps and c in cols and isinstance(a["value"], str) and swapped(a["value"], swaps) != a["value"]:
+                    after[(i, c)] = a = {**a, "value": swapped(a["value"], swaps)}
+                gone = [x for x, end in drops.get(c, {}).items() if j < end]
+                if gone and isinstance(a["value"], str) and dropped(a["value"], gone) != a["value"]:
+                    after[(i, c)] = a = {**a, "value": dropped(a["value"], gone)}
+                if a == B[j][c]:
+                    if (i, c) in after:
+                        st["list cells made current by replacing or dropping an id"] += 1
+                    continue
+                if names[j].get(c) in skip:
+                    same_ids = set(ids_of(a)) == set(ids_of(B[j][c])) and len(ids_of(a)) == len(ids_of(B[j][c]))
+                    later.append((not out_of_step(a, B[j], names[j], c), same_ids, j, c, i, a))
+                elif stamps and only_stamp(a, B[j][c]):
+                    B[j][c] = dict(a)
+                    st["title lines with only a new time stamp, left"] += 1
+        later.sort(key=lambda x: x[:4])
+        urgent = sum(not x[0] for x in later)
+        for n, (waits, same_ids, j, c, i, a) in enumerate(later):
+            if not waits:
+                st["list cells rewritten (to stay in step with nsyn)"] += 1
+                continue
+            if n < urgent + catch_up:
+                st["list cells rewritten (catch-up)"] += 1
+                continue
+            B[j][c] = dict(a)
+            st["list cells with current ids in another order, left" if same_ids
+               else "list cells with older ids, left for later"] += 1
+
+    def dim(s, e):
+        return {"sheetId": sheet, "dimension": "ROWS", "startIndex": s, "endIndex": e}
+    # 1. deletes, from the bottom up
+    for s, e in reversed(runs(i for i in range(len(A)) if i not in m)):
+        req.append({"deleteDimension": {"range": dim(s, e)}})
+        st["rows deleted"] += e - s
+    # 2. moves: the paired rows in BUILT order; those outside the longest run already in order move
+    cur = sorted(m)                                   # the surviving BASE rows, in sheet order
+    target = sorted(m, key=lambda i: m[i])            # the same rows in BUILT order
+    req += order_rows(A, cur, target, sheet, dim, st, grid_cols)
     # 3. inserts, top down: each new row lands on its BUILT row number
     new = [j for j in range(len(B)) if j not in set(m.values())]
     for s, e in runs(new):
@@ -482,6 +666,13 @@ def plan_tab(A, B, sheet, skip=(), stamps=False, catch_up=0):
                                         "searchByRegex": False, "includeFormulas": False,
                                         "range": {"sheetId": sheet, "startColumnIndex": s, "endColumnIndex": e}}})
         st["roots replaced in the lists (find and replace)"] += 1
+    for c, xs in drops.items():
+        for x, end in xs.items():
+            req.append({"findReplace": {"find": drop_rx(x), "replacement": "", "matchCase": True,
+                                        "matchEntireCell": False, "searchByRegex": True, "includeFormulas": False,
+                                        "range": {"sheetId": sheet, "startRowIndex": 0, "endRowIndex": end,
+                                                  "startColumnIndex": c, "endColumnIndex": c + 1}}})
+            st["ids dropped from the lists (find and replace)"] += 1
     todo = defaultdict(dict)                           # column -> {row in BUILT: tuple of differing properties}
     for j in range(len(B)):
         if j not in back:
@@ -494,6 +685,15 @@ def plan_tab(A, B, sheet, skip=(), stamps=False, catch_up=0):
                 st["cells changed"] += 1
                 for k_ in diff:
                     st[f"  {k_}"] += 1
+    for c in sorted(todo):                             # columns of whole numbers with many changes: pasted
+        for s, e in paste_runs(todo[c], B, c):
+            req.append({"pasteData": {"coordinate": {"sheetId": sheet, "rowIndex": s, "columnIndex": c},
+                                      "data": "\n".join("" if B[j][c]["value"] is None else str(B[j][c]["value"])
+                                                        for j in range(s, e)),
+                                      "type": "PASTE_VALUES", "delimiter": "\t"}})
+            st["numbers pasted in runs"] += sum(1 for j in range(s, e) if j in todo[c])
+            for j in range(s, e):
+                todo[c].pop(j, None)
     # side-by-side cells of one row with the same change (a whole row re-colored, a label and its SeaTable copy) go
     # in one request; the rest go in runs down each column
     by_row = defaultdict(dict)
@@ -528,11 +728,35 @@ def plan_tab(A, B, sheet, skip=(), stamps=False, catch_up=0):
 
 # ---------------------------------------------------------------- a small model of the API, for the self-check
 
-def simulate(A, req, width):
+def simulate(A, req, width, grid_cols=0):
+    extra = None
     g = [[as_written(p) for p in r] for r in pad([list(r) for r in A], width)]
     for r in req:
         (op, body), = r.items()
-        if op == "deleteDimension":
+        if op == "appendDimension":
+            assert body["dimension"] == "COLUMNS" and body["length"] == 1 and extra is None, body
+            extra = {}                                 # row -> what the temporary column holds
+        elif op == "deleteDimension" and body["range"]["dimension"] == "COLUMNS":
+            assert extra is not None and body["range"]["startIndex"] == grid_cols, body
+            extra = None
+        elif op == "pasteData":
+            assert body["type"] == "PASTE_VALUES" and body["delimiter"] == "\t" and "\t" not in body["data"], body
+            r0, c0 = body["coordinate"]["rowIndex"], body["coordinate"]["columnIndex"]
+            for k, x in enumerate(body["data"].split("\n")):
+                if extra is not None:
+                    assert c0 == grid_cols
+                    extra[r0 + k] = int(x)
+                elif x == "":
+                    assert g[r0 + k][c0]["value"] is None, "a blank is pasted over a value"
+                else:
+                    g[r0 + k][c0]["value"] = int(x)
+        elif op == "sortRange":
+            rg, (spec,) = body["range"], body["sortSpecs"]
+            s, e = rg["startRowIndex"], rg["endRowIndex"]
+            assert spec["dimensionIndex"] == grid_cols == rg["endColumnIndex"] - 1 and rg["startColumnIndex"] == 0
+            assert sorted(extra) == list(range(s, e)) and sorted(extra.values()) == list(range(1, e - s + 1)), "bad ranks"
+            g[s:e] = [g[j] for j in sorted(range(s, e), key=lambda j: extra[j])]
+        elif op == "deleteDimension":
             del g[body["range"]["startIndex"]:body["range"]["endIndex"]]
         elif op == "moveDimension":
             s, e, d = body["source"]["startIndex"], body["source"]["endIndex"], body["destinationIndex"]
@@ -546,8 +770,14 @@ def simulate(A, req, width):
             assert 0 <= s <= len(g), f"bad insert {body}"
             g[s:s] = [[{k: UNKNOWN for k in PROPS} for _ in range(width)] for _ in range(e - s)]
         elif op == "findReplace":
-            assert body["matchCase"] and not body["matchEntireCell"] and not body["searchByRegex"], body
+            assert body["matchCase"] and not body["matchEntireCell"], body
             rg = body["range"]
+            if body["searchByRegex"]:
+                for row in g[rg["startRowIndex"]:rg["endRowIndex"]]:
+                    for c in range(rg["startColumnIndex"], min(rg["endColumnIndex"], len(row))):
+                        if isinstance(row[c]["value"], str):
+                            row[c]["value"] = re.sub(body["find"], body["replacement"], row[c]["value"]) or None
+                continue
             for row in g:
                 for c in range(rg["startColumnIndex"], min(rg["endColumnIndex"], len(row))):
                     if isinstance(row[c]["value"], str) and body["find"] in row[c]["value"]:
@@ -601,9 +831,9 @@ def as_written(p):
     return from_cell_data(cell_data(p, PROPS), PROPS)
 
 
-def same_after(A, B, req):
+def same_after(A, B, req, grid_cols=0):
     width = max([len(r) for r in A + B] or [0])
-    g = simulate(A, req, width)
+    g = simulate(A, req, width, grid_cols)
     B = pad(B, width)
     if len(g) != len(B):
         return f"{len(g)} rows after the requests, BUILT has {len(B)}"
@@ -639,12 +869,14 @@ def cmd_plan(a):
             print(f"{t}: BUILT lost {lead_a - lead_b} blank first row(s); kept in the plan")
         info = ids.get(t, t)
         sheet = info["sheetId"] if isinstance(info, dict) else info
+        # the temporary rank column sits right of the grid (known from the tab ids file; 0 = no sorts)
+        cols = max([info["columnCount"]] + [len(r) for r in A + B]) if isinstance(info, dict) else 0
         req, st, _, target = plan_tab([list(r) for r in A], [list(r) for r in B], sheet, skip, a.skip_stamps,
-                                      a.catch_up)
+                                      a.catch_up, cols)
         if not req:
             print(f"{t}: no change ({len(A)} rows)" + "".join(f"; {k} {v}" for k, v in st.items()))
             continue
-        bad = same_after(A, target, req)
+        bad = same_after(A, target, req, cols)
         if bad:
             sys.exit(f"{t}: SELF-CHECK FAILED, no plan written: {bad}")
         if isinstance(info, dict):  # the live grid: wide and long enough for the plan?
@@ -673,12 +905,18 @@ def cmd_plan(a):
         # a tab's requests in order, cut into batches of at most --batch-kb: they must be sent in this order, each
         # batch whole (a batch is all or nothing; between batches the tab is in a valid in-between state)
         parts, size = [[]], 0
+        units = []                                     # the four requests of a block sort stay in one batch
         for r in d["requests"]:
-            n = len(json.dumps(r, ensure_ascii=False, separators=(",", ":")))
+            if units and "appendDimension" in units[-1][0] and len(units[-1]) < 4 and "pasteData" in (units[-1] + [r])[1]:
+                units[-1].append(r)
+            else:
+                units.append([r])
+        for u in units:
+            n = jbytes(u)
             if parts[-1] and size + n > a.batch_kb * 1000:
                 parts.append([])
                 size = 0
-            parts[-1].append(r)
+            parts[-1] += u
             size += n
         files[t] = []
         for k, part in enumerate(parts, 1):
@@ -757,9 +995,9 @@ def main():
     p.add_argument("--tabs", default="")
     p.add_argument("--sheet-ids")
     p.add_argument("--out", default=TMP)
-    p.add_argument("--max-kb", type=float, default=120.0)
+    p.add_argument("--max-kb", type=float, default=250.0)
     p.add_argument("--batch-kb", type=float, default=16.0, help="largest request batch written to one file")
-    p.add_argument("--max-new", type=int, default=50)
+    p.add_argument("--max-new", type=int, default=150)
     p.add_argument("--skip-cols", default="", help="comma-separated header names: on rows the sheet already has, "
                    "cells of these columns stay as they are (bulky derived columns wait for the next full update)")
     p.add_argument("--catch-up", type=int, default=0, metavar="N",
