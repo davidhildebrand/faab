@@ -197,6 +197,10 @@ def analyze(book, census=False, hold=False, max_um=None):
     # only blanked 11 such rows' nsyn)
     upstream_other = (excl | wide | {cell(x) for x in t5 if hop(x) == "PR+2"}) - seeds
     not_t = {cell(x) for x in t5 if hop(x).startswith("PR+3, not")}
+    # a notT4T5-1 row is recounted onto the cell(s) its own T4T5_root_id lists (2027-01-02: until then onto every
+    # 'PR+3, not T4/T5' row's cell, so rows whose removed target has no row of its own got another cell's count)
+    not_ids = lambda x: {now_of(i) for i in ID.findall(x["v"].get("T4T5_root_id", ""))}  # noqa: E731
+    not_listed = set().union(*[not_ids(x) for x in t5 if hop(x) == "notT4T5-1"] or [set()])
     hop1_U = {}
     for x in tabs["PRg1hop2"]:
         h = x["v"].get("hop1_root_id", "")
@@ -270,7 +274,7 @@ def analyze(book, census=False, hold=False, max_um=None):
     old_targets = set(targets)
     if not hold:
         targets = targets | new_targets
-    Ein = snap.edges(post=[int(i) for i in targets | seeds | not_t | upstream_other], when=when, client=client)
+    Ein = snap.edges(post=[int(i) for i in targets | seeds | not_t | not_listed | upstream_other], when=when, client=client)
     in_n = collections.defaultdict(dict)
     for e in Ein.itertuples():
         in_n[str(e.post)][str(e.pre)] = int(e.n)
@@ -359,7 +363,8 @@ def analyze(book, census=False, hold=False, max_um=None):
             judge(x, "LOW PRIORITY T4T5-2" if lowp else "T4T5-2", n, n >= THR or x["on_path"],
                   ">= 3 onto a T4T5-1 seed, or on a photoreceptor path")
         elif h == "notT4T5-1":
-            judge(x, "notT4T5-1", n_onto(c, not_t), True, "recount only")
+            # none left onto the listed cell (its root may have changed since): the count on the sheet stays
+            judge(x, "notT4T5-1", n_onto(c, not_ids(x)) or first_int(x["v"].get("nsyn")), True, "recount only")
         elif h == "PR+3" and census:  # the block's rows stay as they are; listed so that new targets can join them
             judge(x, "PR+3", first_int(x["v"].get("nsyn")), True, "target (row kept as it is)")
     for t in sorted(old_targets):
