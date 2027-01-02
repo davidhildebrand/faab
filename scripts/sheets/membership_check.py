@@ -615,6 +615,7 @@ def apply(A, out_path):
                 cur = []
         if cur:
             runs.append(cur)
+        block_of = lambda rr: collections.Counter(dec[q]["block"] for q in rr).most_common(1)[0][0]  # noqa: E731
         names_of = {}
         for rr in runs:
             x0 = dec[rr[0]]["x"]
@@ -717,10 +718,12 @@ def apply(A, out_path):
             return ("new", d, writer_for(rr))
 
         # which run gets which added cells
+        # (a run is named by the block most of its rows belong to, never by its first row: on 2027-01-02, 15 T4T5-1 rows
+        # at the top of the T4T5-2 block hid that block, and its 34 new cells were dropped without a word)
         label_run = {}
         for rr in runs:
-            label_run.setdefault(dec[rr[0]]["block"], rr)
-        adds_run = collections.defaultdict(list)
+            label_run.setdefault(block_of(rr), rr)
+        adds_run, no_run = collections.defaultdict(list), collections.defaultdict(list)
         for a in adds_by_tab.get(tab, []):
             b = a["block"]
             if tab == "PRg1toT4T5" and b == "T4T5-2" and a["root"] in large:
@@ -731,6 +734,10 @@ def apply(A, out_path):
                 continue
             if b in label_run:
                 adds_run[label_run[b][0]].append(a)
+            else:
+                no_run[b].append(a["root"])
+        for b, cells_ in no_run.items():
+            print(f"WARNING {tab}: {len(cells_)} new cells NOT added, no block '{b}' found on the tab: {', '.join(cells_)}", flush=True)
         first_note = next((r for r in range(1, last + 1) if s(snap[r][0][0]).startswith("note:")), None)
         # the T4T5 block's distance column: the column the other blocks' headers use for it
         pr3_dist, pr3_hdr = {}, None
@@ -778,7 +785,7 @@ def apply(A, out_path):
                     items += [(-it[1]["nsyn"], 1, int(it[1]["root_id_curr"]), it) for it in new]
                     items.sort(key=lambda t: t[:3])
                     plan += [t[3] for t in items] + [("old", q) for q in sorted(down, key=key)]
-                elif A.get("census") and dec[rr[0]]["block"] == "PR+3":
+                elif A.get("census") and block_of(rr) == "PR+3":
                     # the T4T5 block: every row by its distance from the PR group 1 column (the T4T5s tab's number;
                     # David 2026-12-29: "okay to move down the blue PR+3 cases and up purple"), no distance last
                     cd = A["cdist"]
@@ -822,7 +829,7 @@ def apply(A, out_path):
                 if n_dn:
                     t2 = re.sub(r"(: \d+ cells)", rf"\1 (+ {n_dn} now below the criteria, noted, at the bottom)", t2, count=1)
                 title_upd[t_row] = t2
-            elif A.get("census") and dec[rr[0]]["block"] == "PR+3" and re.match(r"(T4T5|PR\+3) \(", t):
+            elif A.get("census") and block_of(rr) == "PR+3" and re.match(r"(T4T5|PR\+3) \(", t):
                 if f"from the {CENSUS_TAB} tab" in t:  # a later run: only the count
                     t2 = re.sub(r"\): \d+ T4/T5 cells", f"): {n_ok} T4/T5 cells", t, count=1)
                 else:
